@@ -1,0 +1,73 @@
+{
+  "name": "dsh-rd-agent-team",
+  "version": "0.8.0",
+  "description": "Configure arbitrary R&D role nodes, assign per-node models, and orchestrate DSH Agent Teams with a shared run ledger and a right-sidebar team board.",
+  "type": "module",
+  "license": "MIT",
+  "author": "wangxc",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "agent-team",
+    "rd-agent-team",
+    "workflow",
+    "orchestration"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vector4wang/dsh-rd-agent-team.git"
+  },
+  "homepage": "https://github.com/vector4wang/dsh-rd-agent-team#readme",
+  "bugs": {
+    "url": "https://github.com/vector4wang/dsh-rd-agent-team/issues"
+  },
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": "^0.3.0-rc.3"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "board.html",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "skills",
+    "docs",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node test/verify.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/schemastery": "^3.20.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  }
+}

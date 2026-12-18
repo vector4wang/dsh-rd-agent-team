@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "AI development team",
+    "description": "Orchestrate DSH Agent Teams around an arbitrary, reorderable list of R&D role nodes. Name each node, give it a free-form lifecycle phase, Skill, source, model, and reasoning effort, let AI parsing add nodes from natural language, scan local core Skill libraries, sync selected models into the DSH subagent allowlist, and follow progress on the right-sidebar team board. Configure it in Settings → AI development team configuration (or Plugins → AI development team → Configure); use the rd-agent-team Skill in a session and open the board from the session header “Board” button or the right-sidebar “+” → “Team board”. AI parsing sends your instructions to the selected model; the board reads the workspace ledger at .dsh/rd-agent-team/<runId>/team-run.md. Disabling the plugin removes the rd-agent-team Skill and board. Requires DSH ^0.3.0-rc.3."
+  }
+}
