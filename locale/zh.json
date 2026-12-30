@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "AI 研发协作团队",
-    "description": "按可任意增删的研发节点编排 DSH Agent Team：配置节点名称与自由生命周期，为每个节点指定 Skill、来源、模型与推理强度，支持 AI 解析自动新增节点、本机核心技能库扫描、DSH 子 Agent 模型白名单同步，以及右侧栏「团队看板」。在「设置 → AI 研发协作团队配置」或「Plugins → AI 研发协作团队 → Configure」配置；在会话中使用 rd-agent-team 技能，点击会话头部「看板」或右侧栏「+ → 团队看板」查看进度。AI 解析会把自然语言说明发送给所选模型；看板读取当前工作区的 .dsh/rd-agent-team/<runId>/team-run.md 账本；停用插件后不再注册 rd-agent-team 技能与看板。需要 DSH ^0.3.0-rc.3。"
+    "description": "按可任意增删的研发节点编排 DSH 原生 Agent Team：为每个节点独立配置名称、自由生命周期、Skill、来源、执行模型、推理强度与可选 Agent Preset，支持 AI 解析自动新增节点、本机核心技能库扫描与子 Agent 模型白名单同步。内置原生优先混合架构（实时订阅 agentTeam + subagents 投影 + rd_team_* 结构化工具串行写入 events.jsonl 并自动渲染只读 team-run.md 快照，兼容历史账本）及 Google Material 3 深浅色自适应「团队看板」（支持泳道/DAG 切换、一键开启 Agent Teams、直达成员子会话与 Git writeScopes 范围软门禁）。需要 DSH ^0.3.0-rc.3。"
   }
 }

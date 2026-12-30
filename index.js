@@ -1,8 +1,40 @@
 import { dirname, join } from 'node:path'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdir as readdirAsync, stat as statAsync, readFile as readFileAsync, writeFile as writeFileAsync, mkdir as mkdirAsync, unlink as unlinkAsync } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { renderTeamRunMarkdown } from './lib/snapshot.js'
+import {
+  RunStore,
+  checkWorkspaceScopes,
+  isValidRunId,
+  parseEventsJsonl,
+  readGitContext,
+  sanitizeLedgerDir,
+} from './lib/run-store.js'
+import {
+  RD_TEAM_LEADER_TOOL_NAMES,
+  RD_TEAM_MEMBER_TOOL_NAMES,
+  createRdTeamTools,
+  mountRdTeamTools,
+} from './lib/tools.js'
+
+export {
+  RunStore,
+  checkWorkspaceScopes,
+  createRdTeamTools,
+  isValidRunId,
+  mountRdTeamTools,
+  parseEventsJsonl,
+  readGitContext,
+  renderTeamRunMarkdown,
+  sanitizeLedgerDir,
+  RD_TEAM_LEADER_TOOL_NAMES,
+  RD_TEAM_MEMBER_TOOL_NAMES,
+}
 
 export const inject = ['skills', 'llm', 'agentDefaultModel', 'webServer']
 
@@ -38,13 +70,13 @@ const z = loadSchemastery()
 // Legacy flat-field node definitions. Kept so existing profiles keep working and
 // are migrated into the dynamic `nodes` array on read/save.
 export const nodeDefaults = {
-  architecture: { enabled: true, validate: true, skill: 'feature-dev', source: '', phase: 'architecture', provider: '', model: '', reasoningEffort: '' },
-  implementation: { enabled: true, validate: true, skill: 'feature-dev', source: '', phase: 'implementation', provider: '', model: '', reasoningEffort: '' },
-  testing: { enabled: true, validate: true, skill: 'python-fastapi-test', source: '', phase: 'testing', provider: '', model: '', reasoningEffort: '' },
-  release: { enabled: true, validate: true, skill: 'release-test-email', source: 'bundled', phase: 'release', provider: '', model: '', reasoningEffort: '' },
-  innovation: { enabled: false, validate: true, skill: 'micro-innovation-article', source: '', phase: 'innovation', provider: '', model: '', reasoningEffort: '' },
-  patent: { enabled: false, validate: true, skill: 'micro-patent-mining', source: '', phase: 'patent', provider: '', model: '', reasoningEffort: '' },
-  softwareCopyright: { enabled: false, validate: true, skill: 'micro-software-copyright-mining', source: '', phase: 'software-copyright', provider: '', model: '', reasoningEffort: '' },
+  architecture: { enabled: true, validate: true, skill: 'feature-dev', source: '', phase: 'architecture', provider: '', model: '', reasoningEffort: '', agentPreset: '' },
+  implementation: { enabled: true, validate: true, skill: 'feature-dev', source: '', phase: 'implementation', provider: '', model: '', reasoningEffort: '', agentPreset: '' },
+  testing: { enabled: true, validate: true, skill: 'python-fastapi-test', source: '', phase: 'testing', provider: '', model: '', reasoningEffort: '', agentPreset: '' },
+  release: { enabled: true, validate: true, skill: 'release-test-email', source: 'bundled', phase: 'release', provider: '', model: '', reasoningEffort: '', agentPreset: '' },
+  innovation: { enabled: false, validate: true, skill: 'micro-innovation-article', source: '', phase: 'innovation', provider: '', model: '', reasoningEffort: '', agentPreset: '' },
+  patent: { enabled: false, validate: true, skill: 'micro-patent-mining', source: '', phase: 'patent', provider: '', model: '', reasoningEffort: '', agentPreset: '' },
+  softwareCopyright: { enabled: false, validate: true, skill: 'micro-software-copyright-mining', source: '', phase: 'software-copyright', provider: '', model: '', reasoningEffort: '', agentPreset: '' },
 }
 
 const legacyNodeNames = {
@@ -86,6 +118,7 @@ const nodeSchema = z.object({
   provider: z.string().default(''),
   model: z.string().default(''),
   reasoningEffort: z.string().default(''),
+  agentPreset: z.string().default(''),
 })
 
 const schema = {
@@ -393,6 +426,7 @@ export const nodeFieldDefaults = {
   provider: '',
   model: '',
   reasoningEffort: '',
+  agentPreset: '',
 }
 
 export function normalizeNodeList(list) {
@@ -420,6 +454,7 @@ export function normalizeNodeList(list) {
       provider: toText(raw.provider),
       model: toText(raw.model),
       reasoningEffort: toText(raw.reasoningEffort),
+      agentPreset: toText(raw.agentPreset),
     })
   }
   return result
@@ -437,6 +472,7 @@ function buildLegacyNodes(src = {}) {
     provider: toText(src[`${id}Provider`] ?? defaults.provider),
     model: toText(src[`${id}Model`] ?? defaults.model),
     reasoningEffort: toText(src[`${id}ReasoningEffort`] ?? defaults.reasoningEffort),
+    agentPreset: '',
   }))
 }
 
@@ -522,7 +558,12 @@ function nodesFromAny(nodes) {
   return []
 }
 
-export function evaluateNodes(nodes, { catalogMap = new Map(), allowlist = { available: false, enabled: false, allowedModels: [] }, bundledMap = new Map() } = {}) {
+export function evaluateNodes(nodes, {
+  catalogMap = new Map(),
+  allowlist = { available: false, enabled: false, allowedModels: [] },
+  bundledMap = new Map(),
+  presetPolicy = { configured: false, defaultPreset: '', allowedAgentPresets: [] },
+} = {}) {
   const list = nodesFromAny(nodes)
   const allowedKeySet = new Set(
     Array.isArray(allowlist?.allowedModels)
@@ -531,6 +572,9 @@ export function evaluateNodes(nodes, { catalogMap = new Map(), allowlist = { ava
         .map(routeKey)
       : [],
   )
+  const allowedPresetList = Array.isArray(presetPolicy?.allowedAgentPresets)
+    ? presetPolicy.allowedAgentPresets.filter(Boolean)
+    : []
   const seenSkillSources = new Map()
   const seenNames = new Set()
   for (const [name, info] of bundledMap.entries()) {
@@ -546,6 +590,10 @@ export function evaluateNodes(nodes, { catalogMap = new Map(), allowlist = { ava
     const modelAuthorized = hasBothRoute
       ? (allowlist?.available ? Boolean(allowlist.enabled && allowedKeySet.has(`${node.provider}\0${node.model}`)) : null)
       : null
+    const agentPreset = node.agentPreset || ''
+    const presetAllowed = agentPreset
+      ? (allowedPresetList.length > 0 ? allowedPresetList.includes(agentPreset) : false)
+      : null
 
     const base = {
       node: id,
@@ -559,6 +607,8 @@ export function evaluateNodes(nodes, { catalogMap = new Map(), allowlist = { ava
       provider: node.provider,
       model: node.model,
       reasoningEffort: node.reasoningEffort,
+      agentPreset,
+      presetAllowed,
       modelRoute,
       modelAuthorized,
       hasPartialRoute,
@@ -747,8 +797,8 @@ const escapeTableText = (value) => String(value ?? '').replace(/\|/g, '\\|').rep
 
 export function buildMappingTable(evalMap) {
   const header = [
-    '| 序号 | 节点名称 | 节点 ID | 状态 | Skill 名称 | 生命周期 | 指定模型 | 推理强度 | 来源 / 实际路径 |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| 序号 | 节点名称 | 节点 ID | 状态 | Skill 名称 | 生命周期 | 指定模型 | 推理强度 | Agent Preset | 来源 / 实际路径 |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ]
   const rows = Object.values(evalMap).map((item, index) => {
     const statusText = `${item.badge} ${item.text}`
@@ -762,6 +812,12 @@ export function buildMappingTable(evalMap) {
       modelText = '⚠️ 模型配置不完整（将回退 Leader 默认）'
     }
     const effortText = item.modelRoute && item.reasoningEffort ? `\`${item.reasoningEffort}\`` : '默认'
+    let presetText = '继承父会话'
+    if (item.agentPreset) {
+      presetText = item.presetAllowed === false
+        ? `\`${escapeTableText(item.agentPreset)}\` ⚠️宿主未授权(省略)`
+        : `\`${escapeTableText(item.agentPreset)}\``
+    }
     const sourceBadge = item.source === 'bundled'
       ? ' (bundled)'
       : item.libraryLabel
@@ -770,11 +826,207 @@ export function buildMappingTable(evalMap) {
     const sourceText = item.resolvedPath
       ? `\`${item.resolvedPath}\`${sourceBadge}`
       : (item.source || (item.suggestedSource ? `建议本机路径: \`${item.suggestedSource}\`` : 'DSH Catalog / 本机核心技能库 / 项目目录'))
-    return `| ${index + 1} | ${nameText} | \`${item.node}\` | ${statusText} | ${skillText} | ${phaseText} | ${modelText} | ${effortText} | ${sourceText} |`
+    return `| ${index + 1} | ${nameText} | \`${item.node}\` | ${statusText} | ${skillText} | ${phaseText} | ${modelText} | ${effortText} | ${presetText} | ${sourceText} |`
   }).join('\n')
   return [...header, rows].join('\n')
 }
 
+
+function getDshHome() {
+  const custom = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+  return custom ? expandHome(custom) : join(homedir(), '.dsh')
+}
+
+function resolveWorkspacePath(sessionId, registry = null, sessionsSvc = null) {
+  const needle = String(sessionId || '').trim()
+  if (!needle) return null
+  const stripped = needle.startsWith('session-') ? needle.slice('session-'.length) : needle
+  if (sessionsSvc && typeof sessionsSvc.get === 'function') {
+    for (const candidateId of [needle, stripped, `session-${stripped}`]) {
+      try {
+        const s = sessionsSvc.get(candidateId)
+        const cwd = s?.header?.cwd
+        if (typeof cwd === 'string' && cwd.trim()) return cwd.trim()
+      } catch {}
+    }
+  }
+  if (registry && typeof registry.list === 'function') {
+    try {
+      const list = registry.list()
+      for (const ws of Array.isArray(list) ? list : []) {
+        const sids = Array.isArray(ws?.sessionIds) ? ws.sessionIds : []
+        if (sids.some(id => id === needle || id === stripped || id === `session-${stripped}`)) {
+          if (typeof ws?.path === 'string' && ws.path.trim()) return ws.path.trim()
+        }
+      }
+    } catch {}
+  }
+  const workspaceJsonPath = join(getDshHome(), 'storages', 'workspace.json')
+  try {
+    const raw = readFileSync(workspaceJsonPath, 'utf8')
+    const data = JSON.parse(raw)
+    const workspaces = data?.tables?.workspaces
+    if (!workspaces || typeof workspaces !== 'object') return null
+    for (const ws of Object.values(workspaces)) {
+      if (!ws || !Array.isArray(ws.sessionIds)) continue
+      if (ws.sessionIds.some(id => id === needle || id === stripped || id === `session-${stripped}`)) {
+        return ws.path
+      }
+    }
+  } catch {}
+  return null
+}
+function hasTaskTable(text) {
+  const sections = String(text || '').split(/^##\s+/m)
+  for (const sec of sections) {
+    const firstLine = (sec.split(/\r?\n/, 1)[0] || '').trim()
+    if (firstLine.includes('任务表') && /^\s*\|/m.test(sec)) return true
+  }
+  return false
+}
+
+function readLedgerMission(text) {
+  const m = String(text || '').match(/^#\s+(.+?)\r?\n/m)
+  if (!m) return ''
+  return m[1]
+    .replace(/^(?:运行账本|Team Run Ledger)\s*[—:-]?\s*/i, '')
+    .replace(/[（(][^（）()]*协议[）)]\s*$/, '')
+    .trim()
+}
+
+function normalizeLedgerDir(raw) {
+  return sanitizeLedgerDir(raw, '.dsh/rd-agent-team')
+}
+
+function listKnownWorkspacePaths(registry = null) {
+  const paths = []
+  const seen = new Set()
+  const addPath = (rawPath) => {
+    const p = typeof rawPath === 'string' ? rawPath.trim() : ''
+    if (!p || seen.has(p)) return
+    seen.add(p)
+    paths.push(p)
+  }
+  if (registry && typeof registry.list === 'function') {
+    try {
+      const list = registry.list()
+      for (const ws of Array.isArray(list) ? list : []) addPath(ws?.path)
+    } catch {}
+  }
+  const workspaceJsonPath = join(getDshHome(), 'storages', 'workspace.json')
+  try {
+    const raw = readFileSync(workspaceJsonPath, 'utf8')
+    const data = JSON.parse(raw)
+    const workspaces = data?.tables?.workspaces
+    if (workspaces && typeof workspaces === 'object') {
+      for (const ws of Object.values(workspaces)) addPath(ws?.path)
+    }
+  } catch {}
+  return paths
+}
+
+async function listWorkspaceRuns(workspacePath, ledgerDir = '.dsh/rd-agent-team') {
+  const normalizedDir = normalizeLedgerDir(ledgerDir)
+  const ledgerRoot = join(workspacePath, normalizedDir)
+  let entries = []
+  try {
+    entries = await readdirAsync(ledgerRoot, { withFileTypes: true })
+  } catch {
+    return { ledgerRoot, runs: [], missing: true }
+  }
+  const runs = []
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !isValidRunId(entry.name)) continue
+    const runDir = join(ledgerRoot, entry.name)
+    const mdFile = join(runDir, 'team-run.md')
+    const runJsonFile = join(runDir, 'run.json')
+    const eventsFile = join(runDir, 'events.jsonl')
+
+    let runMeta = null
+    let mtimeMs = 0
+    let hasEvents = false
+    let text = ''
+
+    try {
+      const rstat = await statAsync(runJsonFile)
+      if (rstat.mtimeMs > mtimeMs) mtimeMs = rstat.mtimeMs
+      runMeta = JSON.parse(await readFileAsync(runJsonFile, 'utf8'))
+    } catch {}
+    try {
+      const estat = await statAsync(eventsFile)
+      if (estat.mtimeMs > mtimeMs) mtimeMs = estat.mtimeMs
+      if (estat.size > 0) hasEvents = true
+    } catch {}
+    try {
+      const fstat = await statAsync(mdFile)
+      if (fstat.mtimeMs > mtimeMs) mtimeMs = fstat.mtimeMs
+      text = await readFileAsync(mdFile, 'utf8')
+    } catch {}
+
+    const structured = Boolean(runMeta || hasEvents)
+    if (!structured && !text.trim()) continue
+    const mission = (runMeta && runMeta.mission) ? String(runMeta.mission) : readLedgerMission(text)
+    const mtimeIso = mtimeMs > 0 ? new Date(mtimeMs).toISOString() : (runMeta?.updatedAt || new Date().toISOString())
+    runs.push({
+      runId: entry.name,
+      mission,
+      mtime: mtimeIso,
+      mtimeMs: mtimeMs || Date.parse(mtimeIso) || 0,
+      ledgerPath: join(normalizedDir, entry.name, 'team-run.md'),
+      eventsPath: structured ? join(normalizedDir, entry.name, 'events.jsonl') : '',
+      absPath: mdFile,
+      structured,
+      rootSessionId: runMeta?.rootSessionId || '',
+      status: runMeta?.status || '',
+      hasTasks: structured || hasTaskTable(text),
+    })
+  }
+  runs.sort((a, b) => (b.mtimeMs - a.mtimeMs) || String(b.runId).localeCompare(String(a.runId)))
+  return { ledgerRoot, runs, missing: false }
+}
+
+async function findRecentRuns(limit = 5, ledgerDir = '.dsh/rd-agent-team', registry = null) {
+  const results = []
+  const workspacePaths = listKnownWorkspacePaths(registry)
+  for (const wsPath of workspacePaths) {
+    const { runs } = await listWorkspaceRuns(wsPath, ledgerDir)
+    for (const run of runs) {
+      results.push({
+        workspace: wsPath,
+        runId: run.runId,
+        mission: run.mission,
+        mtime: run.mtime,
+        ledgerPath: run.absPath,
+      })
+    }
+  }
+  results.sort((a, b) => b.mtime.localeCompare(a.mtime))
+  return results.slice(0, limit)
+}
+
+function openExternalTarget(target) {
+  return new Promise((resolve, reject) => {
+    const platform = process.platform
+    if (platform === 'darwin') {
+      execFile('open', [target], (err) => err ? reject(err) : resolve())
+    } else if (platform === 'win32') {
+      execFile('cmd', ['/c', 'start', '', target], { windowsHide: true }, (err) => err ? reject(err) : resolve())
+    } else {
+      execFile('xdg-open', [target], (err) => err ? reject(err) : resolve())
+    }
+  })
+}
+
+async function cleanupLegacyPreviews(tmpDir) {
+  try {
+    const entries = await readdirAsync(tmpDir, { withFileTypes: true })
+    for (const entry of entries) {
+      if (entry.isFile() && /^preview-\d{10,}\.html$/.test(entry.name)) {
+        try { await unlinkAsync(join(tmpDir, entry.name)) } catch {}
+      }
+    }
+  } catch {}
+}
 export function apply(ctx, config) {
   const release = bundledEntries[0]
   const releaseDirectory = new URL(`./skills/${release[0]}/`, import.meta.url)
@@ -803,7 +1055,162 @@ export function apply(ctx, config) {
   let disposed = false
   let latestStatuses = {}
   let latestAllowlist = { available: false, enabled: false, allowedModels: [], missingRoutes: [] }
+  let latestPresetPolicy = { configured: false, defaultPreset: '', allowedAgentPresets: [], availablePresets: [] }
   let activeRefreshPromise = null
+  let workspaceRegistryRef = null
+  let subagentsRef = null
+  let agentTeamsRef = null
+  let sessionsRef = null
+  let structuredToolsMounted = false
+  const runStore = new RunStore({ pluginVersion: 'v0.9.0' })
+
+  if (typeof ctx.inject === 'function') {
+    try {
+      ctx.inject(['workspaceRegistry'], (scope) => {
+        workspaceRegistryRef = scope.workspaceRegistry || null
+        return () => { if (workspaceRegistryRef === scope.workspaceRegistry) workspaceRegistryRef = null }
+      })
+    } catch {}
+    try {
+      ctx.inject(['sessions'], (scope) => {
+        sessionsRef = scope.sessions || null
+        return () => { if (sessionsRef === scope.sessions) sessionsRef = null }
+      })
+    } catch {}
+    try {
+      ctx.inject(['subagents'], (scope) => {
+        subagentsRef = scope.subagents || null
+        return () => { if (subagentsRef === scope.subagents) subagentsRef = null }
+      })
+    } catch {}
+    try {
+      ctx.inject(['agentTeams'], (scope) => {
+        agentTeamsRef = scope.agentTeams || null
+        return () => { if (agentTeamsRef === scope.agentTeams) agentTeamsRef = null }
+      })
+    } catch {}
+    try {
+      ctx.inject(['agentTeams', 'subagents', 'agents', 'tools', 'systemPrompt'], (scope) => {
+        let unmount = null
+        try {
+          unmount = mountRdTeamTools(scope, {
+            runStore,
+            getConfigValues: () => readConfigValues(config),
+            resolveWorkspaceForSession: (sid) => resolveWorkspacePath(
+              sid,
+              workspaceRegistryRef || ctx.get?.('workspaceRegistry') || null,
+              sessionsRef || ctx.get?.('sessions') || null,
+            ),
+          })
+          structuredToolsMounted = true
+        } catch (err) {
+          structuredToolsMounted = false
+          try { ctx.logger?.warn?.('[dsh-rd-agent-team] failed to mount rd_team_* tools:', String(err?.message || err)) } catch {}
+        }
+        return () => {
+          structuredToolsMounted = false
+          try { unmount?.() } catch {}
+        }
+      })
+    } catch {}
+  }
+
+  const readToolSubagentConfig = () => {
+    const primary = findConfigEntry('tool-subagent')
+    if (primary.entry) return primary
+    return findConfigEntry('subagent')
+  }
+
+  const readPresetSelectionState = () => {
+    let defaultPreset = ''
+    let allowedAgentPresets = []
+    let configured = false
+    try {
+      const { entry, inherited, override } = readToolSubagentConfig()
+      if (entry) {
+        const merged = { ...inherited, ...override }
+        if (typeof merged.agentPreset === 'string' && merged.agentPreset.trim()) {
+          defaultPreset = merged.agentPreset.trim()
+          configured = true
+        }
+        if (Array.isArray(merged.allowedAgentPresets)) {
+          allowedAgentPresets = merged.allowedAgentPresets.map(p => String(p || '').trim()).filter(Boolean)
+          configured = true
+        }
+      }
+    } catch {}
+    let availablePresets = [...allowedAgentPresets]
+    try {
+      const presetsSvc = ctx.get?.('agentPresets')
+      const inv = typeof presetsSvc?.compositionInventory === 'function' ? presetsSvc.compositionInventory() : null
+      if (Array.isArray(inv)) {
+        for (const item of inv) {
+          const id = typeof item === 'string' ? item : (item?.id || item?.name || '')
+          if (id && !availablePresets.includes(id)) availablePresets.push(id)
+        }
+      }
+    } catch {}
+    return { configured, defaultPreset, allowedAgentPresets, availablePresets }
+  }
+
+  const readRuntimeInfo = (sessionId) => {
+    const subagents = subagentsRef || ctx.get?.('subagents') || null
+    const agentTeams = agentTeamsRef || ctx.get?.('agentTeams') || null
+    const registry = workspaceRegistryRef || ctx.get?.('workspaceRegistry') || null
+    const sessionsSvc = sessionsRef || ctx.get?.('sessions') || null
+    const maxActiveSubagents = typeof subagents?.maxActiveSubagents === 'number'
+      ? subagents.maxActiveSubagents
+      : null
+    let maxDepth = 1
+    try {
+      const { inherited, override } = readToolSubagentConfig()
+      const merged = { ...inherited, ...override }
+      if (typeof merged.maxDepth === 'number' && Number.isFinite(merged.maxDepth)) {
+        maxDepth = merged.maxDepth
+      }
+    } catch {}
+    let capacity = null
+    let teamEnabled = null
+    if (sessionId) {
+      try {
+        const agentsSvc = ctx.get?.('agents')
+        const stripped = String(sessionId).startsWith('session-') ? String(sessionId).slice('session-'.length) : String(sessionId)
+        const agent = agentsSvc?.get?.(sessionId) || agentsSvc?.get?.(stripped) || null
+        if (agent && typeof subagents?.capacityOf === 'function') {
+          const cap = subagents.capacityOf(agent)
+          if (cap && typeof cap.running === 'number' && typeof cap.limit === 'number') {
+            capacity = { running: cap.running, limit: cap.limit }
+          }
+        }
+        if (agent && typeof agentTeams?.isEnabled === 'function') {
+          teamEnabled = Boolean(agentTeams.isEnabled(agent))
+        }
+      } catch {}
+    }
+    const workspacePath = sessionId ? resolveWorkspacePath(sessionId, registry, sessionsSvc) : null
+    const values = readConfigValues(config)
+    const allowlist = readAllowlistState(values.nodes)
+    const presetPolicy = readPresetSelectionState()
+    return {
+      teamAvailable: Boolean(agentTeams),
+      teamEnabled,
+      structuredToolsAvailable: structuredToolsMounted,
+      subagentAvailable: Boolean(subagents),
+      workspaceRegistryAvailable: Boolean(registry),
+      maxActiveSubagents,
+      maxDepth,
+      capacity,
+      workspacePath,
+      presetPolicy,
+      allowlist: {
+        available: allowlist.available,
+        enabled: allowlist.enabled,
+        count: allowlist.allowedModels.length,
+        missingCount: allowlist.missingRoutes.length,
+        missingRoutes: allowlist.missingRoutes.map(r => `${r.provider}/${r.model}`),
+      },
+    }
+  }
 
   const clearDynamicSkills = () => {
     for (const dispose of dynamicSkillDisposers.splice(0)) {
@@ -889,7 +1296,8 @@ export function apply(ctx, config) {
       const values = readConfigValues(config)
       const nodes = values.nodes
       const allowlist = readAllowlistState(nodes)
-      const evalMap = evaluateNodes(nodes, { catalogMap, allowlist, bundledMap })
+      const presetPolicy = readPresetSelectionState()
+      const evalMap = evaluateNodes(nodes, { catalogMap, allowlist, bundledMap, presetPolicy })
 
       const registeredPaths = new Map()
       for (const item of Object.values(evalMap)) {
@@ -912,6 +1320,7 @@ export function apply(ctx, config) {
 
       latestStatuses = serializeStatuses(evalMap)
       latestAllowlist = allowlist
+      latestPresetPolicy = presetPolicy
 
       const table = buildMappingTable(evalMap)
       const discovery = values.discoveryInstructions.trim() || '未提供自然语言来源说明'
@@ -931,17 +1340,21 @@ export function apply(ctx, config) {
         }
       }
 
-      const ledgerDir = String(values.ledgerDir || commonDefaults.ledgerDir).trim() || commonDefaults.ledgerDir
+      const ledgerDir = normalizeLedgerDir(values.ledgerDir || commonDefaults.ledgerDir)
       const normalizedParallel = Math.max(1, Math.min(8, Math.round(Number(values.maxParallel) || commonDefaults.maxParallel)))
+      const presetNote = presetPolicy.allowedAgentPresets.length > 0
+        ? `已开启（允许：${presetPolicy.allowedAgentPresets.join(', ')}${presetPolicy.defaultPreset ? `；默认：${presetPolicy.defaultPreset}` : ''}）`
+        : '宿主 tool-subagent 尚未配置 allowedAgentPresets（节点中填写的 Agent Preset 仅作软提示，派发 subagent 时请省略 agent_preset 参数以避免拦截）'
       const collaborationSummary = [
         `- 原生 Team 工具：${values.requireNativeTeam
-          ? '必须启用；若当前会话缺少 team_task_* 工具，先暂停派发并提示用户在根会话的「模型与推理」菜单开启「Use Agent Teams」，禁止静默降级为普通 subagent 编排。'
+          ? '必须启用；若当前会话缺少 team_task_* 工具，先暂停派发并提示用户在根会话的「模型与推理」菜单或右侧团队看板顶部点击「开启 Agent Teams」，禁止静默降级为普通 subagent 编排。'
           : '优先使用；若当前会话缺少原生 Team 工具，可降级为 subagent-fallback 模式，但必须在运行账本与最终报告中注明降级原因。'}`,
         `- 最大并行成员：${normalizedParallel}`,
-        `- 共享运行账本：${values.sharedLedger ? `启用；目录：${ledgerDir}（Leader 独占写入，成员只读）` : '关闭'}`,
-        `- 成员直接通信与互审：${values.peerReview ? '启用' : '关闭'}`,
+        `- 共享运行账本：${values.sharedLedger ? `启用；目录：${ledgerDir}（优先使用 rd_team_* 结构化工具写入 events.jsonl 并自动渲染只读 team-run.md；无 rd_team_* 工具时回退 Leader 维护 team-run.md）` : '关闭'}`,
+        `- 成员直接通信与互审：${values.peerReview ? '启用（rd_team_record_gate 强制校验 owner ≠ reviewer）' : '关闭'}`,
         `- 动态重规划：${values.dynamicReplan ? '启用' : '关闭'}`,
         `- 验收门禁：${values.verificationGate ? '强制执行' : '可选执行'}`,
+        `- 子 Agent Preset 选择：${presetNote}`,
       ].join('\n')
 
       const teamPath = fileURLToPath(new URL('./skills/rd-agent-team/SKILL.md', import.meta.url))
@@ -993,6 +1406,7 @@ export function apply(ctx, config) {
       disposeListener()
       clearDynamicSkills()
       clearTeamSkill()
+      runStore.dispose()
     }
   })
 
@@ -1206,6 +1620,7 @@ export function apply(ctx, config) {
         const patch = { id, skill, source: typeof raw.source === 'string' ? raw.source.trim() : '' }
         if (typeof raw.name === 'string' && raw.name.trim()) patch.name = raw.name.trim()
         if (typeof raw.phase === 'string' && raw.phase.trim()) patch.phase = raw.phase.trim()
+        if (typeof raw.agentPreset === 'string' && raw.agentPreset.trim()) patch.agentPreset = raw.agentPreset.trim()
         updates.push(patch)
         seenUpdateIds.add(id)
       }
@@ -1233,6 +1648,7 @@ export function apply(ctx, config) {
             skill,
             source: typeof item.source === 'string' ? item.source.trim() : '',
             phase: typeof item.phase === 'string' ? item.phase.trim() : '',
+            agentPreset: typeof item.agentPreset === 'string' ? item.agentPreset.trim() : '',
             enabled: item.enabled === false ? false : true,
           })
           seenAdditionNames.add(name)
@@ -1244,16 +1660,88 @@ export function apply(ctx, config) {
     }
   }
 
-  const readJsonBody = async (request) => {
+  const readJsonBody = async (request, maxBytes = 1024 * 1024) => {
     const chunks = []
-    for await (const chunk of request) chunks.push(chunk)
+    let total = 0
+    for await (const chunk of request) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      total += buf.length
+      if (total > maxBytes) {
+        const err = new Error('payload too large')
+        err.code = 'PAYLOAD_TOO_LARGE'
+        throw err
+      }
+      chunks.push(buf)
+    }
     const raw = Buffer.concat(chunks).toString('utf8')
     return raw ? JSON.parse(raw) : {}
   }
 
+  const previewCache = new Map()
+  const PREVIEW_CACHE_LIMIT = 20
+  const MAX_PREVIEW_BYTES = 5 * 1024 * 1024
+
+  const buildPreviewBoardConfig = (cfg) => ({
+    ledgerDir: normalizeLedgerDir(cfg?.ledgerDir),
+    nodes: Array.isArray(cfg?.nodes) ? cfg.nodes : undefined,
+    requireNativeTeam: cfg?.requireNativeTeam !== false,
+    maxParallel: Number(cfg?.maxParallel) || 4,
+    sharedLedger: cfg?.sharedLedger !== false,
+    peerReview: cfg?.peerReview !== false,
+    dynamicReplan: cfg?.dynamicReplan !== false,
+    verificationGate: cfg?.verificationGate !== false,
+  })
+
   const sendJson = (response, status, body) => {
     response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
     response.end(JSON.stringify(body))
+  }
+
+  const hasWebAuthProvider = () => {
+    if (String(process.env.RD_AGENT_TEAM_AUTH || '').trim().toLowerCase() === 'required') return true
+    try {
+      if (typeof ctx.webServer?.hasAuthorizer === 'function' && ctx.webServer.hasAuthorizer()) return true
+    } catch {}
+    try {
+      if (ctx.get?.('webAuth') || ctx.get?.('authentication')) return true
+    } catch {}
+    // Legacy Cordis hook fallback for DSH 0.3.x builds without a public capability flag.
+    return Boolean(ctx.events?._hooks?.['webserver/authorize']?.length)
+  }
+
+  const BOARD_SECURITY_HEADERS = Object.freeze({
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+    'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';",
+  })
+
+  // Require DSH owner authentication when host auth is active; fall back to
+  // strict same-origin loopback admission in headless/no-auth environments.
+  const protectedAuth = (request) => {
+    if (hasWebAuthProvider()) return 'required'
+    const remoteAddr = String(request?.socket?.remoteAddress || '')
+    if (remoteAddr && remoteAddr !== '127.0.0.1' && remoteAddr !== '::1' && remoteAddr !== '::ffff:127.0.0.1') {
+      return 'deny'
+    }
+    const rawOrigin = request?.headers?.origin
+    if (typeof rawOrigin === 'string' && rawOrigin && rawOrigin !== 'dsh-app://app') {
+      try {
+        const originUrl = new URL(rawOrigin)
+        const hostHeader = String(request?.headers?.host || '')
+        if (hostHeader && originUrl.host !== hostHeader) return 'deny'
+      } catch {
+        return 'deny'
+      }
+    }
+    return 'anonymous'
+  }
+
+  const assertOwnerPeer = (response, peer) => {
+    if (peer && peer.principal?.kind && peer.principal.kind !== 'owner') {
+      sendJson(response, 403, { error: 'forbidden' })
+      return false
+    }
+    return true
   }
 
   const readConfigPayload = async () => {
@@ -1265,6 +1753,7 @@ export function apply(ctx, config) {
       revision: Date.now(),
       statuses: latestStatuses,
       allowlist: latestAllowlist,
+      presetPolicy: latestPresetPolicy,
     }
   }
 
@@ -1281,7 +1770,12 @@ export function apply(ctx, config) {
         }
         try {
           const html = readFileSync(fileURLToPath(new URL('./board.html', import.meta.url)), 'utf8')
-          response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+          response.writeHead(200, {
+            'content-type': 'text/html; charset=utf-8',
+            'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff',
+            'referrer-policy': 'no-referrer',
+          })
           response.end(html)
         } catch (error) {
           response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' })
@@ -1295,9 +1789,274 @@ export function apply(ctx, config) {
   ctx.effect(() => {
     const dispose = ctx.webServer?.register?.({
       kind: 'exact',
-      path: '/_rd-agent-team/parse',
+      path: '/_rd-agent-team/recent-runs',
+      auth: protectedAuth,
+      handler: async (request, response, peer) => {
+        if (!assertOwnerPeer(response, peer)) return
+        if (request.method !== 'GET') { sendJson(response, 405, { error: 'GET only' }); return }
+        try {
+          const cfg = readConfigValues(config)
+          const registry = workspaceRegistryRef || ctx.get?.('workspaceRegistry') || null
+          const runs = await findRecentRuns(8, cfg?.ledgerDir, registry)
+          sendJson(response, 200, { runs })
+        } catch (error) {
+          sendJson(response, 500, { error: String(error?.message || error) })
+        }
+      },
+    })
+    return () => { dispose?.() }
+  })
+
+  ctx.effect(() => {
+    const dispose = ctx.webServer?.register?.({
+      kind: 'exact',
+      path: '/_rd-agent-team/runtime',
+      auth: protectedAuth,
+      handler: async (request, response, peer) => {
+        if (!assertOwnerPeer(response, peer)) return
+        if (request.method !== 'GET') { sendJson(response, 405, { error: 'GET only' }); return }
+        const url = request.url instanceof URL ? request.url : new URL(request.url, 'http://localhost')
+        const sessionId = url.searchParams.get('sessionId') || ''
+        try {
+          const runtime = readRuntimeInfo(sessionId)
+          sendJson(response, 200, { ok: true, ...runtime })
+        } catch (error) {
+          sendJson(response, 500, { error: String(error?.message || error) })
+        }
+      },
+    })
+    return () => { dispose?.() }
+  })
+
+  const serializeRunItem = ({ runId, mission, mtime, ledgerPath, eventsPath, hasTasks, structured, rootSessionId, status }) => ({
+    runId,
+    mission,
+    mtime,
+    ledgerPath,
+    ...(eventsPath ? { eventsPath } : {}),
+    hasTasks,
+    structured: Boolean(structured),
+    ...(rootSessionId ? { rootSessionId } : {}),
+    ...(status ? { status } : {}),
+  })
+
+  const matchesSession = (runSessionId, querySessionId) => {
+    if (!runSessionId || !querySessionId) return false
+    const a = String(runSessionId).replace(/^session-/, '')
+    const b = String(querySessionId).replace(/^session-/, '')
+    return Boolean(a && a === b)
+  }
+
+  ctx.effect(() => {
+    const dispose = ctx.webServer?.register?.({
+      kind: 'exact',
+      path: '/_rd-agent-team/current-run',
+      auth: protectedAuth,
+      handler: async (request, response, peer) => {
+        if (!assertOwnerPeer(response, peer)) return
+        if (request.method !== 'GET') { sendJson(response, 405, { error: 'GET only' }); return }
+        const url = request.url instanceof URL ? request.url : new URL(request.url, 'http://localhost')
+        const sessionId = url.searchParams.get('sessionId')
+        const requestedRunId = url.searchParams.get('runId')
+        if (!sessionId) { sendJson(response, 400, { error: 'missing sessionId' }); return }
+        const cfg = readConfigValues(config)
+        const boardConfig = buildPreviewBoardConfig(cfg)
+        const runtime = readRuntimeInfo(sessionId)
+        const workspacePath = runtime.workspacePath
+        if (!workspacePath) {
+          sendJson(response, 404, { error: `未找到会话 ${sessionId} 对应的工作区`, runtime })
+          return
+        }
+        try {
+          const { ledgerRoot, runs, missing } = await listWorkspaceRuns(workspacePath, boardConfig.ledgerDir)
+          const serializedRuns = runs.map(serializeRunItem)
+          if (requestedRunId && !isValidRunId(requestedRunId)) {
+            sendJson(response, 200, {
+              ok: false,
+              error: `非法的运行记录标识：${requestedRunId}`,
+              runs: serializedRuns,
+              config: boardConfig,
+              runtime,
+            })
+            return
+          }
+          if (missing || !runs.length) {
+            sendJson(response, 200, {
+              ok: false,
+              error: missing ? `当前工作区暂无运行账本（${boardConfig.ledgerDir}）` : `运行账本目录 ${ledgerRoot} 为空`,
+              runs: [],
+              config: boardConfig,
+              runtime,
+            })
+            return
+          }
+          let selected = null
+          if (requestedRunId) {
+            selected = runs.find((item) => item.runId === requestedRunId) || null
+            if (!selected) {
+              sendJson(response, 200, {
+                ok: false,
+                error: `未找到指定的运行记录：${requestedRunId}`,
+                runs: serializedRuns,
+                config: boardConfig,
+                runtime,
+              })
+              return
+            }
+          } else {
+            selected = runs.find((item) => matchesSession(item.rootSessionId, sessionId))
+              || runs.find((item) => item.hasTasks)
+              || null
+            if (!selected) {
+              sendJson(response, 200, {
+                ok: false,
+                error: `在 ${ledgerRoot} 中未找到包含任务表的运行记录`,
+                runs: serializedRuns,
+                config: boardConfig,
+                runtime,
+              })
+              return
+            }
+          }
+          const bundle = await runStore.readRunBundle(workspacePath, boardConfig.ledgerDir, selected.runId)
+          const text = bundle.text || (bundle.structured
+            ? renderTeamRunMarkdown({ runMeta: bundle.runMeta || { runId: selected.runId }, events: bundle.events })
+            : '')
+          sendJson(response, 200, {
+            ok: true,
+            runId: selected.runId,
+            structured: bundle.structured,
+            runMeta: bundle.runMeta,
+            events: bundle.events,
+            ledgerPath: selected.ledgerPath,
+            eventsPath: selected.eventsPath || '',
+            mtime: selected.mtime,
+            text,
+            runs: serializedRuns,
+            config: boardConfig,
+            runtime,
+          })
+        } catch (error) {
+          sendJson(response, 500, { error: String(error?.message || error) })
+        }
+      },
+    })
+    return () => { dispose?.() }
+  })
+
+  ctx.effect(() => {
+    const dispose = ctx.webServer?.register?.({
+      kind: 'exact',
+      path: '/_rd-agent-team/preview',
       auth: 'anonymous',
       handler: async (request, response) => {
+        if (request.method !== 'GET') {
+          response.writeHead(405, { 'content-type': 'text/plain; charset=utf-8' })
+          response.end('GET only')
+          return
+        }
+        const url = request.url instanceof URL ? request.url : new URL(request.url, 'http://localhost')
+        const key = String(url.searchParams.get('id') || '').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 80)
+        const token = String(url.searchParams.get('token') || '')
+        const entry = key ? previewCache.get(key) : null
+        let validToken = false
+        if (entry && entry.token && token && token.length === entry.token.length) {
+          try {
+            validToken = timingSafeEqual(Buffer.from(token, 'utf8'), Buffer.from(entry.token, 'utf8'))
+          } catch {
+            validToken = false
+          }
+        }
+        if (!entry || !validToken) {
+          response.writeHead(404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+          response.end('<!doctype html><meta charset="utf-8"><body style="font-family:-apple-system,sans-serif;padding:32px;color:#333">预览已过期或不存在，请回到 DSH 团队看板重新点击「在浏览器打开」。</body>')
+          return
+        }
+        response.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+          ...BOARD_SECURITY_HEADERS,
+        })
+        response.end(entry.html)
+      },
+    })
+    return () => { dispose?.() }
+  })
+
+  ctx.effect(() => {
+    const dispose = ctx.webServer?.register?.({
+      kind: 'exact',
+      path: '/_rd-agent-team/open-preview',
+      auth: protectedAuth,
+      handler: async (request, response, peer) => {
+        if (!assertOwnerPeer(response, peer)) return
+        if (request.method !== 'POST') { sendJson(response, 405, { error: 'POST only' }); return }
+        let body
+        try {
+          body = await readJsonBody(request, MAX_PREVIEW_BYTES)
+        } catch (error) {
+          const status = error?.code === 'PAYLOAD_TOO_LARGE' ? 413 : 400
+          sendJson(response, status, { error: error?.code === 'PAYLOAD_TOO_LARGE' ? '预览内容过大' : 'invalid JSON body' })
+          return
+        }
+        const html = typeof body?.html === 'string' ? body.html : ''
+        if (!html) { sendJson(response, 400, { error: 'html required' }); return }
+        const safeKey = String(body?.sessionId || body?.runId || 'latest').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 80) || 'latest'
+        const hostHeader = String(request.headers?.host || '').trim()
+        const isLoopback = /^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(hostHeader)
+        try {
+          if (isLoopback) {
+            const token = randomBytes(16).toString('hex')
+            previewCache.delete(safeKey)
+            previewCache.set(safeKey, { html, token, createdAt: Date.now() })
+            while (previewCache.size > PREVIEW_CACHE_LIMIT) {
+              const oldestKey = previewCache.keys().next().value
+              previewCache.delete(oldestKey)
+            }
+            const url = `http://${hostHeader}/_rd-agent-team/preview?id=${encodeURIComponent(safeKey)}&token=${token}`
+            let opened = true
+            let warning = ''
+            try {
+              await openExternalTarget(url)
+            } catch (openErr) {
+              opened = false
+              warning = String(openErr?.message || openErr)
+              try { ctx.logger?.warn?.('[dsh-rd-agent-team] openExternalTarget failed:', warning) } catch {}
+            }
+            sendJson(response, 200, { ok: true, mode: 'url', target: url, opened, ...(warning ? { warning } : {}) })
+            return
+          }
+          const tmpDir = join(getDshHome(), 'rd-agent-team-preview')
+          await mkdirAsync(tmpDir, { recursive: true })
+          await cleanupLegacyPreviews(tmpDir)
+          const file = join(tmpDir, `preview-${safeKey}.html`)
+          await writeFileAsync(file, html, 'utf8')
+          let opened = true
+          let warning = ''
+          try {
+            await openExternalTarget(file)
+          } catch (openErr) {
+            opened = false
+            warning = String(openErr?.message || openErr)
+            try { ctx.logger?.warn?.('[dsh-rd-agent-team] openExternalTarget failed:', warning) } catch {}
+          }
+          sendJson(response, 200, { ok: true, mode: 'file', target: file, opened, ...(warning ? { warning } : {}) })
+        } catch (error) {
+          sendJson(response, 500, { error: String(error?.message || error) })
+        }
+      },
+    })
+    return () => { dispose?.() }
+  })
+
+
+  ctx.effect(() => {
+    const dispose = ctx.webServer?.register?.({
+      kind: 'exact',
+      path: '/_rd-agent-team/parse',
+      auth: protectedAuth,
+      handler: async (request, response, peer) => {
+        if (!assertOwnerPeer(response, peer)) return
         if (request.method !== 'POST') { sendJson(response, 405, { error: 'POST only' }); return }
         let body
         try { body = await readJsonBody(request) } catch { sendJson(response, 400, { error: 'invalid JSON body' }); return }
@@ -1330,8 +2089,9 @@ export function apply(ctx, config) {
     const dispose = ctx.webServer?.register?.({
       kind: 'exact',
       path: '/_rd-agent-team/models',
-      auth: 'anonymous',
-      handler: async (request, response) => {
+      auth: protectedAuth,
+      handler: async (request, response, peer) => {
+        if (!assertOwnerPeer(response, peer)) return
         if (request.method !== 'GET') { sendJson(response, 405, { error: 'GET only' }); return }
         const defaultRoute = ctx.agentDefaultModel?.currentSelection?.() || null
         const providers = Array.isArray(ctx.llm?.listProviders?.()) ? ctx.llm.listProviders() : []
@@ -1414,8 +2174,9 @@ export function apply(ctx, config) {
     const dispose = ctx.webServer?.register?.({
       kind: 'exact',
       path: '/_rd-agent-team/local-skills',
-      auth: 'anonymous',
-      handler: async (request, response) => {
+      auth: protectedAuth,
+      handler: async (request, response, peer) => {
+        if (!assertOwnerPeer(response, peer)) return
         if (request.method !== 'GET') { sendJson(response, 405, { error: 'GET only' }); return }
         const scanned = scanCoreSkillLibraries({ refresh: true })
         sendJson(response, 200, {
@@ -1437,8 +2198,9 @@ export function apply(ctx, config) {
     const dispose = ctx.webServer?.register?.({
       kind: 'exact',
       path: '/_rd-agent-team/validate',
-      auth: 'anonymous',
-      handler: async (request, response) => {
+      auth: protectedAuth,
+      handler: async (request, response, peer) => {
+        if (!assertOwnerPeer(response, peer)) return
         if (request.method !== 'POST') { sendJson(response, 405, { error: 'POST only' }); return }
         let body
         try { body = await readJsonBody(request) } catch { sendJson(response, 400, { error: 'invalid JSON body' }); return }
@@ -1446,8 +2208,9 @@ export function apply(ctx, config) {
         const nodes = extractNodesFromValues(draftValues)
         const catalogMap = await listCatalogMap(true)
         const allowlist = readAllowlistState(nodes)
-        const evalMap = evaluateNodes(nodes, { catalogMap, allowlist, bundledMap })
-        sendJson(response, 200, { statuses: serializeStatuses(evalMap), allowlist })
+        const presetPolicy = readPresetSelectionState()
+        const evalMap = evaluateNodes(nodes, { catalogMap, allowlist, bundledMap, presetPolicy })
+        sendJson(response, 200, { statuses: serializeStatuses(evalMap), allowlist, presetPolicy })
       },
     })
     return () => { dispose?.() }
@@ -1457,8 +2220,9 @@ export function apply(ctx, config) {
     const dispose = ctx.webServer?.register?.({
       kind: 'exact',
       path: '/_rd-agent-team/sync-allowlist',
-      auth: 'anonymous',
-      handler: async (request, response) => {
+      auth: protectedAuth,
+      handler: async (request, response, peer) => {
+        if (!assertOwnerPeer(response, peer)) return
         if (request.method !== 'POST') { sendJson(response, 405, { error: 'POST only' }); return }
         let body
         try { body = await readJsonBody(request) } catch { sendJson(response, 400, { error: 'invalid JSON body' }); return }
@@ -1484,8 +2248,9 @@ export function apply(ctx, config) {
     const dispose = ctx.webServer?.register?.({
       kind: 'exact',
       path: '/_rd-agent-team/config',
-      auth: 'anonymous',
-      handler: async (request, response) => {
+      auth: protectedAuth,
+      handler: async (request, response, peer) => {
+        if (!assertOwnerPeer(response, peer)) return
         if (request.method === 'GET') {
           sendJson(response, 200, await readConfigPayload())
           return

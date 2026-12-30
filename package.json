@@ -1,6 +1,6 @@
 {
   "name": "dsh-rd-agent-team",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Configure arbitrary R&D role nodes, assign per-node models, and orchestrate DSH Agent Teams with a shared run ledger and a right-sidebar team board.",
   "type": "module",
   "license": "MIT",
@@ -40,11 +40,12 @@
     "index.js",
     "client.js",
     "board.html",
+    "lib",
     "cordis.patch.yml",
     "locale",
     "icon.svg",
     "skills",
-    "docs",
+    "docs/preview.png",
     "README.md",
     "README.en.md",
     "LICENSE"
@@ -54,6 +55,14 @@
   },
   "devDependencies": {
     "@deepseek-ai/schemastery": "^3.20.1"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "^3.20.1"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
   },
   "dsh": {
     "bundle": {

@@ -5,13 +5,13 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     const legacyNodeDefaults = {
-      architecture: { enabled: true, validate: true, skill: 'feature-dev', source: '', phase: 'architecture', provider: '', model: '', reasoningEffort: '' },
-      implementation: { enabled: true, validate: true, skill: 'feature-dev', source: '', phase: 'implementation', provider: '', model: '', reasoningEffort: '' },
-      testing: { enabled: true, validate: true, skill: 'python-fastapi-test', source: '', phase: 'testing', provider: '', model: '', reasoningEffort: '' },
-      release: { enabled: true, validate: true, skill: 'release-test-email', source: 'bundled', phase: 'release', provider: '', model: '', reasoningEffort: '' },
-      innovation: { enabled: false, validate: true, skill: 'micro-innovation-article', source: '', phase: 'innovation', provider: '', model: '', reasoningEffort: '' },
-      patent: { enabled: false, validate: true, skill: 'micro-patent-mining', source: '', phase: 'patent', provider: '', model: '', reasoningEffort: '' },
-      softwareCopyright: { enabled: false, validate: true, skill: 'micro-software-copyright-mining', source: '', phase: 'software-copyright', provider: '', model: '', reasoningEffort: '' },
+      architecture: { enabled: true, validate: true, skill: 'feature-dev', source: '', phase: 'architecture', provider: '', model: '', reasoningEffort: '', agentPreset: '' },
+      implementation: { enabled: true, validate: true, skill: 'feature-dev', source: '', phase: 'implementation', provider: '', model: '', reasoningEffort: '', agentPreset: '' },
+      testing: { enabled: true, validate: true, skill: 'python-fastapi-test', source: '', phase: 'testing', provider: '', model: '', reasoningEffort: '', agentPreset: '' },
+      release: { enabled: true, validate: true, skill: 'release-test-email', source: 'bundled', phase: 'release', provider: '', model: '', reasoningEffort: '', agentPreset: '' },
+      innovation: { enabled: false, validate: true, skill: 'micro-innovation-article', source: '', phase: 'innovation', provider: '', model: '', reasoningEffort: '', agentPreset: '' },
+      patent: { enabled: false, validate: true, skill: 'micro-patent-mining', source: '', phase: 'patent', provider: '', model: '', reasoningEffort: '', agentPreset: '' },
+      softwareCopyright: { enabled: false, validate: true, skill: 'micro-software-copyright-mining', source: '', phase: 'software-copyright', provider: '', model: '', reasoningEffort: '', agentPreset: '' },
     }
 
     const legacyNodeNames = {
@@ -53,6 +53,7 @@ window.__ModuleLoader__.load({
       provider: '',
       model: '',
       reasoningEffort: '',
+      agentPreset: '',
     })
 
     const legacyFlatKeys = []
@@ -100,7 +101,7 @@ window.__ModuleLoader__.load({
         collaboration: '团队协作协议',
         teamModeHint: '原生 Team 工具需在根会话的「模型与推理」菜单选择「Use Agent Teams」开启；强制模式下若未开启，插件会暂停并提示，不会静默降级为普通 subagent 编排。',
         requireNativeTeam: '强制原生 Agent Teams（未开启时暂停并提示，不自动降级）',
-        sharedLedger: '启用共享运行账本（Leader 独占写入，成员只读）',
+        sharedLedger: '启用共享运行账本（结构化 events.jsonl + 自动生成只读 team-run.md）',
         ledgerDir: '运行账本目录（工作区相对路径）',
         peerReview: '启用成员直接通信与互审',
         dynamicReplan: '启用动态重规划（增删/调整任务、重试、改依赖）',
@@ -149,6 +150,10 @@ window.__ModuleLoader__.load({
         source: '来源路径',
         phase: '生命周期 / 阶段（自由填写）',
         phaseHint: '不限固定阶段，可留空，例如 architecture、review、delivery',
+        agentPresetLabel: 'Agent Preset（可选 · 角色权限预设）',
+        agentPresetHint: '留空继承父会话预设；仅当宿主 tool-subagent 配置了 allowedAgentPresets 时生效',
+        agentPresetAllowed: '✓ 已在宿主 allowedAgentPresets 白名单中',
+        agentPresetSoftWarn: 'ℹ️ 宿主尚未开放 allowedAgentPresets（软提示：派发时自动省略该参数，不阻塞运行）',
         modelLabel: '节点执行模型',
         modelFollowLeader: '跟随 Leader 默认模型',
         modelUnavailableSuffix: '（当前不可用）',
@@ -195,7 +200,7 @@ window.__ModuleLoader__.load({
         collaboration: 'Team collaboration protocol',
         teamModeHint: 'Native Team tools require selecting “Use Agent Teams” in the root session\'s model and reasoning menu. In strict mode the plugin pauses and prompts when they are unavailable instead of silently degrading to plain subagents.',
         requireNativeTeam: 'Require native Agent Teams (pause and prompt when unavailable)',
-        sharedLedger: 'Enable shared run ledger (Leader writes; members read)',
+        sharedLedger: 'Enable shared run ledger (structured events.jsonl + read-only team-run.md)',
         ledgerDir: 'Run ledger directory (workspace-relative)',
         peerReview: 'Enable direct member communication and peer review',
         dynamicReplan: 'Enable dynamic replanning (tasks, retries, dependencies)',
@@ -244,6 +249,10 @@ window.__ModuleLoader__.load({
         source: 'Source path',
         phase: 'Lifecycle / phase (free text)',
         phaseHint: 'Any stage; optional, e.g. architecture, review, delivery',
+        agentPresetLabel: 'Agent Preset (optional · capability preset)',
+        agentPresetHint: 'Leave blank to inherit parent preset; active when host tool-subagent sets allowedAgentPresets',
+        agentPresetAllowed: '✓ Allowed by host allowedAgentPresets',
+        agentPresetSoftWarn: 'ℹ️ Host allowedAgentPresets is not configured yet (soft hint: omitted at dispatch without blocking)',
         modelLabel: 'Execution model',
         modelFollowLeader: 'Follow Leader default model',
         modelUnavailableSuffix: ' (currently unavailable)',
@@ -357,6 +366,7 @@ window.__ModuleLoader__.load({
           provider: String(raw.provider ?? '').trim(),
           model: String(raw.model ?? '').trim(),
           reasoningEffort: String(raw.reasoningEffort ?? '').trim(),
+          agentPreset: String(raw.agentPreset ?? '').trim(),
         })
       }
       return result
@@ -377,6 +387,7 @@ window.__ModuleLoader__.load({
           provider: String(src[`${id}Provider`] ?? d.provider).trim(),
           model: String(src[`${id}Model`] ?? d.model).trim(),
           reasoningEffort: String(src[`${id}ReasoningEffort`] ?? d.reasoningEffort).trim(),
+          agentPreset: '',
         }
       })
     }
@@ -470,6 +481,7 @@ window.__ModuleLoader__.load({
     }
 
     let pluginCtx = null
+    let boardHtmlPromise = null
 
     function SettingsSection() {
       const t = pluginCtx ? pluginCtx.locale.bind('rdAgentTeamConfig') : key => key
@@ -491,6 +503,7 @@ window.__ModuleLoader__.load({
             value: data.value,
             statuses: data.statuses || null,
             allowlist: data.allowlist || null,
+            presetPolicy: data.presetPolicy || null,
           })
         } catch (e) {
           setError(String(e))
@@ -544,6 +557,7 @@ window.__ModuleLoader__.load({
       const [validation, setValidation] = React.useState({
         statuses: state?.statuses || {},
         allowlist: state?.allowlist || null,
+        presetPolicy: state?.presetPolicy || null,
         error: '',
       })
       const [localSkills, setLocalSkills] = React.useState({
@@ -555,10 +569,11 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         setDraft(makeDraft(accepted))
-        if (state?.statuses || state?.allowlist) {
+        if (state?.statuses || state?.allowlist || state?.presetPolicy) {
           setValidation(old => ({
             statuses: state.statuses || old.statuses,
             allowlist: state.allowlist || old.allowlist,
+            presetPolicy: state.presetPolicy || old.presetPolicy,
             error: '',
           }))
         }
@@ -622,11 +637,12 @@ window.__ModuleLoader__.load({
           if (data.error) {
             setValidation(old => ({ ...old, error: data.error }))
           } else {
-            setValidation({
+            setValidation(old => ({
               statuses: data.statuses || {},
               allowlist: data.allowlist || null,
+              presetPolicy: data.presetPolicy || old.presetPolicy || null,
               error: '',
-            })
+            }))
           }
         } catch (err) {
           setValidation(old => ({ ...old, error: String(err) }))
@@ -1231,6 +1247,17 @@ window.__ModuleLoader__.load({
           nodeField(node, 'skill', t('skill'), t('skillPlaceholder'), { list: 'rd-agent-team-local-skills' }),
           nodeField(node, 'source', t('source'), t('sourceHint')),
           nodeField(node, 'phase', t('phase'), t('phaseHint')),
+          nodeField(node, 'agentPreset', t('agentPresetLabel'), t('agentPresetHint'), { list: 'rd-agent-team-presets' }),
+          node.agentPreset
+            ? h('div', {
+              key: `${node.id}:presetStatus`,
+              style: {
+                marginTop: 4,
+                fontSize: 12,
+                color: statusItem?.presetAllowed === true ? '#2e7d32' : 'var(--dsw-alias-label-secondary)',
+              },
+            }, statusItem?.presetAllowed === true ? t('agentPresetAllowed') : t('agentPresetSoftWarn'))
+            : null,
 
           h('div', {
             key: `${node.id}:model`,
@@ -1313,6 +1340,10 @@ window.__ModuleLoader__.load({
         key: item.name,
         value: item.name,
       }, item.libraryLabel ? `${item.libraryLabel} · ${item.name}` : item.name))
+      const presetChoices = Array.isArray(validation.presetPolicy?.availablePresets)
+        ? validation.presetPolicy.availablePresets
+        : (Array.isArray(validation.presetPolicy?.allowedAgentPresets) ? validation.presetPolicy.allowedAgentPresets : [])
+      const presetOptions = presetChoices.map(id => h('option', { key: id, value: id }, id))
       const parseEncoded = encodeRoute(draft.parseProvider, draft.parseModel)
 
       return h('div', {
@@ -1475,6 +1506,7 @@ window.__ModuleLoader__.load({
         : null,
 
       h('datalist', { id: 'rd-agent-team-local-skills' }, ...localSkillOptions),
+      h('datalist', { id: 'rd-agent-team-presets' }, ...presetOptions),
 
       draft.nodes.length === 0
         ? h('div', { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary)' } }, t('nodesEmpty'))
@@ -1496,28 +1528,70 @@ window.__ModuleLoader__.load({
     "headerButton": "看板",
     "openBoard": "在侧边栏打开团队看板",
     "openBoardLive": "有新的运行内容 · 打开团队看板",
+    "openBoardRunning": "团队正在运行 · 点击查看看板",
     "guideTitle": "团队看板",
     "guideDescription": "查看角色协作、任务、产物与门禁",
     "loading": "正在读取运行账本…",
     "noLedger": "未找到运行账本",
     "noLedgerHint": "请先运行一次 rd-agent-team，或在插件配置中检查账本目录。",
+    "currentWorkspace": "当前工作区",
+    "latestRun": "最近一次运行",
+    "noRecentRun": "未在其他工作区发现运行账本",
     "boardLoadFailed": "看板加载失败：{error}",
     "retry": "重试",
-    "refreshFailed": "刷新失败：{error}"
+    "refreshFailed": "刷新失败：{error}",
+    "refresh": "刷新",
+    "openInBrowser": "在浏览器打开",
+    "openingInBrowser": "正在打开…",
+    "openedInBrowser": "已在浏览器打开",
+    "openBrowserCopied": "无图形界面，已复制预览地址",
+    "openBrowserManual": "请手动打开：{target}",
+    "openBrowserFailed": "打开失败：{error}",
+    "selectRun": "切换运行记录",
+    "latestOption": "最新",
+    "currentSessionBadge": "本会话",
+    "syncedAt": "同步于 {time}",
+    "enableTeam": "开启 Agent Teams",
+    "enablingTeam": "正在开启…",
+    "teamEnabled": "已开启 Agent Teams",
+    "enableTeamFailed": "开启失败：{error}",
+    "capacity": "并发 {running}/{limit}",
+    "teamDisabledHint": "当前会话尚未开启原生 Agent Teams。开启后可实时同步共享任务板与成员状态。"
   },
   "en": {
     "tabTitle": "Team board",
     "headerButton": "Board",
     "openBoard": "Open team board in sidebar",
     "openBoardLive": "New run available · open the team board",
+    "openBoardRunning": "Team is running · click to view board",
     "guideTitle": "Team board",
     "guideDescription": "Roles, tasks, artifacts, and gates",
     "loading": "Reading the run ledger…",
     "noLedger": "No run ledger found",
     "noLedgerHint": "Run rd-agent-team once, or check the ledger directory in plugin settings.",
+    "currentWorkspace": "Current workspace",
+    "latestRun": "Latest run",
+    "noRecentRun": "No run ledger found in other workspaces",
     "boardLoadFailed": "Failed to load board: {error}",
     "retry": "Retry",
-    "refreshFailed": "Refresh failed: {error}"
+    "refreshFailed": "Refresh failed: {error}",
+    "refresh": "Refresh",
+    "openInBrowser": "Open in browser",
+    "openingInBrowser": "Opening…",
+    "openedInBrowser": "Opened in browser",
+    "openBrowserCopied": "No GUI browser; preview URL copied",
+    "openBrowserManual": "Open manually: {target}",
+    "openBrowserFailed": "Failed: {error}",
+    "selectRun": "Switch run",
+    "latestOption": "Latest",
+    "currentSessionBadge": "This session",
+    "syncedAt": "Synced {time}",
+    "enableTeam": "Enable Agent Teams",
+    "enablingTeam": "Enabling…",
+    "teamEnabled": "Agent Teams enabled",
+    "enableTeamFailed": "Enable failed: {error}",
+    "capacity": "Slots {running}/{limit}",
+    "teamDisabledHint": "Native Agent Teams is off for this session. Enable it for live shared tasks and teammate status."
   }
 };
 
@@ -1881,8 +1955,48 @@ function parseTeamRunLedger(text, options = {}) {
     retryLimit: 2,
   };
   const requiredSections = ['运行元数据', '任务表', '成员表', '交接', '重规划', '门禁', '证据', '任务摘要'];
-  const presentSections = requiredSections.filter((keyword) => sectionBy(keyword).some((line) => String(line).trim())).length;
+  const isMeaningfulSection = (lines) => {
+    const bodyLines = (Array.isArray(lines) ? lines : [])
+      .map((line) => String(line).trim())
+      .filter((line) => line && !/^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(line) && !/^<!--.*-->$/.test(line));
+    if (!bodyLines.length) return false;
+    return bodyLines.some((line) => !/^\|?\s*(暂无|—|-|无|待执行)\s*(\|\s*(暂无|—|-|无|待执行)\s*)*\|?$/.test(line));
+  };
+  const presentSections = requiredSections.filter((keyword) => isMeaningfulSection(sectionBy(keyword))).length;
   const evidencePct = Math.round((presentSections / requiredSections.length) * 100);
+  const runStatus = tasks.some((task) => task.status === 'running')
+    ? 'running'
+    : tasks.some((task) => task.status === 'gate')
+      ? 'gate'
+      : (tasks.length && tasks.every((task) => task.status === 'done'))
+        ? 'done'
+        : 'queued';
+  const events = [];
+  for (const item of evidence) {
+    events.push({
+      time: item.time || '',
+      kind: '证据',
+      tone: 'acid',
+      text: [item.check, item.result].filter(Boolean).join(' · '),
+    });
+  }
+  for (const item of handoffs) {
+    events.push({
+      time: item.time || '',
+      kind: '交接',
+      tone: 'cyan',
+      text: `${item.from} → ${item.to}${item.label ? `：${item.label}` : ''}`,
+    });
+  }
+  for (const item of replans) {
+    events.push({
+      time: item.time || '',
+      kind: '重规划',
+      tone: 'amber',
+      text: [item.trigger, item.change].filter(Boolean).join(' · '),
+    });
+  }
+  events.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
   return {
     meta: {
       run: options.runId || '',
@@ -1894,6 +2008,10 @@ function parseTeamRunLedger(text, options = {}) {
       ledger: options.ledgerPath || '',
       source: '账本',
       evidencePct,
+      presentSections,
+      totalSections: requiredSections.length,
+      mtime: options.mtime || '',
+      runStatus,
     },
     protocol,
     agents,
@@ -1903,78 +2021,690 @@ function parseTeamRunLedger(text, options = {}) {
     replans,
     evidence,
     summaries,
-    events: [],
-    telemetry: {},
+    events,
+    runs: Array.isArray(options.runs) ? options.runs : [],
+    telemetry: null,
   };
 }
 
-async function readWorkspaceText(workspaceFiles, sessionId, path, signal) {
-  const bytes = await workspaceFiles.readBytes(sessionId, path, {}, signal);
-  if (bytes && bytes.ok) {
-    const data = bytes.value?.data;
-    return new TextDecoder().decode(data instanceof Uint8Array ? data : new Uint8Array(data || []));
-  }
-  let offset = 1;
-  let text = '';
-  for (let page = 0; page < 200; page++) {
-    const result = await workspaceFiles.read(sessionId, path, { offset, limit: 500 }, signal);
-    if (!result || !result.ok) return null;
-    const value = result.value || {};
-    text += value.text || '';
-    if (value.eof) return text;
-    const lines = Number(value.lines) || 0;
-    if (!lines) break;
-    offset += lines;
-  }
-  return text || null;
+function formatShortClock(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-async function loadBoardForSession(ctx, sessionId, signal) {
-  const workspaceFiles = ctx?.remote?.workspaceFiles;
-  if (!workspaceFiles || typeof workspaceFiles.list !== 'function') {
-    throw new Error('当前环境不支持读取工作区文件');
+function formatElapsedMs(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const sec = Math.round(ms / 1000);
+  if (sec < 60) return `${sec}s`;
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  if (min < 60) return rem ? `${min}m ${rem}s` : `${min}m`;
+  const hr = Math.floor(min / 60);
+  const remMin = min % 60;
+  return remMin ? `${hr}h ${remMin}m` : `${hr}h`;
+}
+
+function parseStructuredRunBundle(body, options = {}) {
+  const runMeta = (body && body.runMeta && typeof body.runMeta === 'object') ? body.runMeta : {};
+  const rawEvents = Array.isArray(body && body.events) ? body.events.filter(Boolean) : [];
+  const fallbackData = body && body.text ? parseTeamRunLedger(body.text, options) : null;
+  const config = options.config || {};
+  const configuredNodes = Array.isArray(options.nodes)
+    ? options.nodes
+    : (Array.isArray(runMeta.nodeSnapshot) ? runMeta.nodeSnapshot : null);
+
+  const artifactsByTask = new Map();
+  const handoffs = [];
+  const replans = [];
+  const evidence = [];
+  const gatesByKey = new Map();
+  const observedTasks = new Map();
+  const taskTimings = new Map();
+  const events = [];
+  let latestScopeCheck = null;
+
+  const touchTiming = (taskId, status, ts) => {
+    const id = String(taskId || '').trim();
+    if (!id) return;
+    const prev = taskTimings.get(id) || { firstAt: ts || '', startedAt: '', completedAt: '', updatedAt: ts || '' };
+    if (!prev.firstAt && ts) prev.firstAt = ts;
+    if (ts) prev.updatedAt = ts;
+    const s = String(status || '').toLowerCase();
+    if ((s === 'in_progress' || s === 'running') && !prev.startedAt && ts) prev.startedAt = ts;
+    if ((s === 'completed' || s === 'done') && ts) {
+      if (!prev.startedAt) prev.startedAt = prev.firstAt || ts;
+      prev.completedAt = ts;
+    }
+    if (s === 'pending' || s === 'in_progress' || s === 'running') {
+      if (s !== 'completed' && s !== 'done') prev.completedAt = '';
+    }
+    taskTimings.set(id, prev);
+  };
+
+  for (const evt of rawEvents) {
+    const ts = typeof evt.ts === 'string' ? evt.ts : '';
+    const clock = formatShortClock(ts);
+    const actor = String(evt.actor || 'lead');
+    const taskId = typeof evt.taskId === 'string' ? evt.taskId.trim() : '';
+    const p = (evt.payload && typeof evt.payload === 'object') ? evt.payload : {};
+
+    if (evt.type === 'run_started') {
+      events.push({ time: clock, kind: '系统', tone: 'cyan', taskId: '', text: `启动运行：${p.mission || runMeta.mission || body.runId || ''}` });
+    } else if (evt.type === 'task_state' && taskId) {
+      touchTiming(taskId, p.status, ts);
+      const prev = observedTasks.get(taskId) || { id: taskId };
+      observedTasks.set(taskId, {
+        ...prev,
+        id: taskId,
+        revision: typeof p.revision === 'number' ? p.revision : prev.revision,
+        title: p.subject || prev.title || taskId,
+        subject: p.description || p.subject || prev.subject || taskId,
+        description: p.description || prev.description || '',
+        owner: p.owner !== undefined ? p.owner : (prev.owner || ''),
+        status: mapNativeTaskStatus(p.status || 'pending'),
+        blockedBy: Array.isArray(p.blockedBy) ? p.blockedBy : (prev.blockedBy || []),
+        writeScopes: Array.isArray(p.writeScopes) ? p.writeScopes : (prev.writeScopes || []),
+      });
+      events.push({ time: clock, kind: '交接', tone: 'cyan', taskId, text: `${taskId} 状态更新 → ${p.status || 'pending'}${p.owner ? ` (${p.owner})` : ''}` });
+    } else if (evt.type === 'artifact') {
+      const art = {
+        name: p.name || p.kind || p.path || '产物',
+        path: p.path || p.pathOrRef || '',
+        status: ['done', 'draft', 'pending'].includes(p.status) ? p.status : 'done',
+        summary: p.summary || '',
+      };
+      if (taskId) {
+        if (!artifactsByTask.has(taskId)) artifactsByTask.set(taskId, []);
+        const list = artifactsByTask.get(taskId);
+        const idx = list.findIndex((a) => (art.path && a.path === art.path) || (!art.path && a.name === art.name));
+        if (idx >= 0) list[idx] = art;
+        else list.push(art);
+        if (!taskTimings.has(taskId)) touchTiming(taskId, 'in_progress', ts);
+      }
+      events.push({ time: clock, kind: '产物', tone: 'cyan', taskId, text: `${actor}${taskId ? ` [${taskId}]` : ''} 交付产物：${art.name}${art.path ? ` (${art.path})` : ''}` });
+    } else if (evt.type === 'evidence') {
+      const resText = [p.result, typeof p.exitCode === 'number' ? `exit=${p.exitCode}` : '', p.summary].filter(Boolean).join(' · ');
+      evidence.push({
+        time: clock,
+        taskId,
+        actor,
+        check: p.command || '检查',
+        result: resText || p.result || 'pass',
+        artifact: p.artifactPath || '—',
+      });
+      if (taskId && !taskTimings.has(taskId)) touchTiming(taskId, 'in_progress', ts);
+      events.push({ time: clock, kind: '证据', tone: 'acid', taskId, text: `${taskId ? `[${taskId}] ` : ''}${p.command || '检查'} · ${resText}` });
+    } else if (evt.type === 'handoff') {
+      const targets = Array.isArray(p.to) ? p.to : String(p.to || '').split(/[,，;\s]+/).filter(Boolean);
+      for (const to of (targets.length ? targets : ['lead'])) {
+        handoffs.push({
+          from: actor,
+          to,
+          time: clock,
+          task: taskId,
+          label: p.summary || '',
+          actionNeeded: p.actionNeeded || '',
+          status: 'done',
+        });
+      }
+      events.push({ time: clock, kind: '交接', tone: 'cyan', taskId, text: `${actor} → ${(targets.length ? targets : ['lead']).join(', ')}${taskId ? ` [${taskId}]` : ''}：${p.summary || ''}` });
+    } else if (evt.type === 'gate') {
+      const key = p.gateId || (taskId ? `gate:${taskId}` : evt.id || `gate-${gatesByKey.size + 1}`);
+      const status = (p.result === 'pass' || p.result === 'conditional') ? 'pass' : (p.result === 'fail' || p.result === 'blocked') ? 'fail' : 'pending';
+      const detailParts = [];
+      if (taskId) detailParts.push(`任务：${taskId}`);
+      if (p.owner) detailParts.push(`负责：${p.owner}`);
+      if (p.summary) detailParts.push(p.summary);
+      detailParts.push(`复核：${actor}`);
+      if (p.waiverReason) detailParts.push(`豁免：${p.waiverReason}`);
+      gatesByKey.set(key, {
+        name: key,
+        taskId,
+        reviewer: actor,
+        owner: p.owner || '',
+        detail: detailParts.join(' · '),
+        status,
+      });
+      events.push({ time: clock, kind: '门禁', tone: status === 'fail' ? 'amber' : 'magenta', taskId, text: `${key} (${p.result || status}) · 复核人 ${actor}：${p.summary || ''}` });
+    } else if (evt.type === 'replan') {
+      replans.push({
+        time: clock,
+        trigger: p.trigger || '',
+        change: p.changes || '',
+        reason: p.reason || '',
+        confirmed: p.userConfirmed === true ? '已确认' : p.userConfirmed === false ? '内部调整' : String(p.userConfirmed || '—'),
+      });
+      events.push({ time: clock, kind: '重规划', tone: 'amber', taskId: (Array.isArray(p.affectedTaskIds) && p.affectedTaskIds[0]) || '', text: `${p.trigger || '重规划'} · ${p.changes || ''}` });
+    } else if (evt.type === 'scope_check') {
+      latestScopeCheck = {
+        time: clock,
+        actor,
+        taskId,
+        clean: Boolean(p.clean),
+        gitAvailable: p.gitAvailable !== false,
+        changedFiles: Array.isArray(p.changedFiles) ? p.changedFiles : [],
+        declaredScopes: Array.isArray(p.declaredScopes) ? p.declaredScopes : [],
+        outOfScopeFiles: Array.isArray(p.outOfScopeFiles) ? p.outOfScopeFiles : [],
+        summary: p.summary || '',
+      };
+      events.push({ time: clock, kind: '门禁', tone: latestScopeCheck.clean ? 'acid' : 'amber', taskId, text: `范围核验：${latestScopeCheck.summary}` });
+    } else if (evt.type === 'run_finished') {
+      events.push({ time: clock, kind: '系统', tone: p.status === 'completed' ? 'acid' : 'amber', taskId: '', text: `运行结束 (${p.status || 'completed'})：${p.summary || ''}` });
+    }
   }
-  let configValue = {};
+
+  const snapTasks = Array.isArray(runMeta.finalTasksSnapshot) && runMeta.finalTasksSnapshot.length
+    ? runMeta.finalTasksSnapshot
+    : (Array.isArray(runMeta.latestTasksSnapshot) && runMeta.latestTasksSnapshot.length ? runMeta.latestTasksSnapshot : []);
+
+  let tasks = [];
+  if (snapTasks.length) {
+    tasks = snapTasks.filter((t) => t && t.status !== 'deleted').map((t) => ({
+      id: String(t.id),
+      revision: t.revision,
+      title: t.subject || t.title || String(t.id),
+      subject: (t.description || t.subject || '').split(/\r?\n/)[0] || String(t.id),
+      description: t.description || '',
+      owner: t.ownerName || t.owner || '',
+      status: mapNativeTaskStatus(t.status),
+      blockedBy: Array.isArray(t.blockedBy) ? t.blockedBy : [],
+      writeScopes: Array.isArray(t.writeScopes) ? t.writeScopes : [],
+      writeScopeWarnings: Array.isArray(t.writeScopeWarnings) ? t.writeScopeWarnings : [],
+      artifacts: artifactsByTask.get(String(t.id)) || [],
+    }));
+  } else if (observedTasks.size) {
+    tasks = [...observedTasks.values()].map((t) => ({
+      ...t,
+      artifacts: artifactsByTask.get(t.id) || [],
+    }));
+  } else if (fallbackData && fallbackData.tasks.length) {
+    tasks = fallbackData.tasks.map((t) => ({
+      ...t,
+      artifacts: artifactsByTask.get(t.id) || t.artifacts || [],
+    }));
+  }
+
+  for (const [artTaskId, list] of artifactsByTask.entries()) {
+    if (!tasks.some((t) => t.id === artTaskId)) {
+      tasks.push({
+        id: artTaskId,
+        title: artTaskId,
+        subject: list[0]?.summary || artTaskId,
+        owner: '',
+        status: 'running',
+        blockedBy: [],
+        writeScopes: [],
+        artifacts: list,
+      });
+    }
+  }
+
+  for (const g of gatesByKey.values()) {
+    if (g.taskId && g.status === 'fail') {
+      const target = tasks.find((t) => t.id === g.taskId);
+      if (target && target.status !== 'done') target.status = 'gate';
+    }
+  }
+
+  const runStartMs = runMeta.startedAt ? Date.parse(runMeta.startedAt) : (rawEvents[0]?.ts ? Date.parse(rawEvents[0].ts) : NaN);
+  const lastEventMs = rawEvents.length && rawEvents[rawEvents.length - 1]?.ts ? Date.parse(rawEvents[rawEvents.length - 1].ts) : NaN;
+  const runEndMs = runMeta.finishedAt
+    ? Date.parse(runMeta.finishedAt)
+    : (runMeta.status === 'running' ? Math.max(Date.now(), Number.isFinite(lastEventMs) ? lastEventMs : 0) : lastEventMs);
+  const spanMs = (Number.isFinite(runStartMs) && Number.isFinite(runEndMs) && runEndMs > runStartMs) ? (runEndMs - runStartMs) : 0;
+  const elapsedText = spanMs >= 1000 ? formatElapsedMs(spanMs) : '';
+  let hasRealTimestamps = false;
+
+  tasks.forEach((task, idx) => {
+    const timing = taskTimings.get(task.id);
+    const tStart = timing?.startedAt ? Date.parse(timing.startedAt) : (timing?.firstAt ? Date.parse(timing.firstAt) : NaN);
+    const tEnd = timing?.completedAt
+      ? Date.parse(timing.completedAt)
+      : (task.status === 'running' && Number.isFinite(runEndMs) ? runEndMs : (timing?.updatedAt ? Date.parse(timing.updatedAt) : NaN));
+    if (spanMs >= 1000 && Number.isFinite(tStart)) {
+      hasRealTimestamps = true;
+      const sPct = Math.max(0, Math.min(92, Math.round(((tStart - runStartMs) / spanMs) * 100)));
+      const ePct = Number.isFinite(tEnd) && tEnd >= tStart
+        ? Math.max(sPct + 8, Math.min(100, Math.round(((tEnd - runStartMs) / spanMs) * 100)))
+        : Math.min(100, sPct + 20);
+      task.start = sPct;
+      task.end = ePct;
+      task.startedAt = timing.startedAt || timing.firstAt || '';
+      task.completedAt = timing.completedAt || '';
+      if (Number.isFinite(tEnd) && tEnd >= tStart) task.durationText = formatElapsedMs(tEnd - tStart);
+    } else {
+      const total = Math.max(1, tasks.length);
+      task.start = Math.round((idx / total) * 100);
+      task.end = Math.round(((idx + 1) / total) * 100);
+    }
+    task.progress = task.status === 'done' ? 100 : task.status === 'running' ? 60 : task.status === 'gate' ? 80 : 0;
+  });
+
+  const agents = [];
+  const seenHandles = new Set();
+  if (Array.isArray(configuredNodes) && configuredNodes.length) {
+    for (const node of configuredNodes) {
+      if (!node || node.enabled === false) continue;
+      const handle = String(node.id || node.name || '').trim();
+      if (!handle || seenHandles.has(handle)) continue;
+      seenHandles.add(handle);
+      const owned = tasks.filter((t) => t.owner === handle || (node.name && t.owner === node.name));
+      let status = owned.length ? 'queued' : 'idle';
+      if (owned.some((t) => t.status === 'running')) status = 'running';
+      else if (owned.some((t) => t.status === 'gate')) status = 'gate';
+      else if (owned.length && owned.every((t) => t.status === 'done')) status = 'done';
+      const load = owned.length ? Math.min(1, owned.reduce((s, t) => s + Number(t.progress || 0), 0) / owned.length / 100) : 0;
+      agents.push({
+        id: handle,
+        name: node.name || handle,
+        code: ledgerInitials(handle, node.name || handle),
+        handle,
+        taskId: owned[0]?.id || '',
+        skill: node.skill || '',
+        agentPreset: node.agentPreset || '',
+        status,
+        load,
+      });
+    }
+  }
+  for (const t of tasks) {
+    if (!t.owner || seenHandles.has(t.owner) || t.owner === 'lead') continue;
+    seenHandles.add(t.owner);
+    const owned = tasks.filter((x) => x.owner === t.owner);
+    agents.push({
+      id: t.owner,
+      name: t.owner,
+      code: ledgerInitials(t.owner, t.owner),
+      handle: t.owner,
+      taskId: owned[0]?.id || '',
+      skill: '',
+      agentPreset: '',
+      status: owned.some((x) => x.status === 'running') ? 'running' : (owned.every((x) => x.status === 'done') ? 'done' : 'queued'),
+      load: owned.every((x) => x.status === 'done') ? 1 : 0.4,
+    });
+  }
+
+  const gates = [...gatesByKey.values()];
+  if (latestScopeCheck) {
+    gates.push({
+      name: '写入范围 Git 核验',
+      taskId: latestScopeCheck.taskId || '',
+      detail: latestScopeCheck.summary,
+      status: latestScopeCheck.clean ? 'pass' : 'pending',
+    });
+  }
+
+  const summaries = { ...(fallbackData?.summaries || {}) };
+  for (const t of tasks) {
+    if (!summaries[t.id]) {
+      const artSummary = (t.artifacts || []).map((a) => a.summary).filter(Boolean).join('；');
+      if (artSummary) summaries[t.id] = artSummary;
+    }
+  }
+
+  const dimensions = [
+    Boolean(runMeta.mission || body.runId),
+    tasks.length > 0,
+    agents.length > 0,
+    handoffs.length > 0,
+    true,
+    gates.length > 0,
+    evidence.length > 0,
+    Object.keys(summaries).length > 0 || Boolean(runMeta.summary),
+  ];
+  const presentSections = dimensions.filter(Boolean).length;
+  const evidencePct = Math.round((presentSections / dimensions.length) * 100);
+
+  const runStatus = runMeta.status === 'completed' || (tasks.length && tasks.every((t) => t.status === 'done'))
+    ? 'done'
+    : tasks.some((t) => t.status === 'running')
+      ? 'running'
+      : tasks.some((t) => t.status === 'gate')
+        ? 'gate'
+        : 'queued';
+
+  return {
+    meta: {
+      run: body.runId || runMeta.runId || '',
+      rootSessionId: runMeta.rootSessionId || '',
+      structured: true,
+      mission: runMeta.mission || fallbackData?.meta?.mission || body.runId || '',
+      branch: runMeta.branch || fallbackData?.meta?.branch || '',
+      commit: runMeta.commit || fallbackData?.meta?.commit || '',
+      protocol: 'v0.9.0',
+      mode: String(runMeta.mode || 'native-team').toUpperCase(),
+      ledger: body.eventsPath || body.ledgerPath || '',
+      snapshotLedger: body.ledgerPath || '',
+      source: '结构化日志',
+      evidencePct,
+      presentSections,
+      totalSections: dimensions.length,
+      mtime: body.mtime || runMeta.updatedAt || '',
+      elapsedText,
+      hasRealTimestamps,
+      runStatus,
+      finalSummary: runMeta.summary || '',
+    },
+    protocol: {
+      teamMode: config.requireNativeTeam === false ? 'DEGRADED' : 'STRICT',
+      maxParallel: Number(config.maxParallel) || 4,
+      ledger: config.sharedLedger !== false,
+      peerReview: config.peerReview !== false,
+      replan: config.dynamicReplan !== false,
+      verificationGate: config.verificationGate !== false,
+      retryLimit: 2,
+    },
+    agents,
+    tasks,
+    gates,
+    handoffs,
+    replans,
+    evidence,
+    summaries,
+    events,
+    scopeCheck: latestScopeCheck,
+    runs: Array.isArray(body.runs) ? body.runs : [],
+    telemetry: null,
+  };
+}
+
+async function loadBoardForSession(ctx, sessionId, signal, options = {}) {
+  const runId = typeof options === 'string' ? options : (options && options.runId ? String(options.runId) : '');
+  const query = `sessionId=${encodeURIComponent(String(sessionId || ''))}${runId ? `&runId=${encodeURIComponent(runId)}` : ''}`;
+  const response = await fetch(`/_rd-agent-team/current-run?${query}`, { signal: signal || undefined });
+  if (!response.ok) {
+    if (response.status === 404) {
+      throw new Error('插件路由尚未加载，请重启 DSH NEXT 后重试');
+    }
+    let message = `读取运行账本失败：HTTP ${response.status}`;
+    try {
+      const body = await response.json();
+      if (body && body.error) message = body.error;
+    } catch {}
+    throw new Error(message);
+  }
+  const body = await response.json();
+  if (!body || !body.ok) {
+    const err = new Error((body && body.error) || '暂无运行账本');
+    if (body && Array.isArray(body.runs)) err.runs = body.runs;
+    throw err;
+  }
+  const isStructured = Boolean(body.structured && (body.runMeta || (Array.isArray(body.events) && body.events.length)));
+  if (!isStructured && !body.text) {
+    throw new Error('暂无运行账本');
+  }
+  let configValue = body.config && typeof body.config === 'object' ? body.config : null;
+  if (!configValue) {
+    configValue = {};
+    try {
+      const cfgResponse = await fetch('/_rd-agent-team/config', { signal: signal || undefined });
+      if (cfgResponse.ok) {
+        const payload = await cfgResponse.json();
+        if (payload && payload.value) configValue = payload.value;
+      }
+    } catch {}
+  }
+  const parseOpts = {
+    runId: body.runId,
+    ledgerPath: body.ledgerPath,
+    mtime: body.mtime,
+    runs: body.runs,
+    nodes: Array.isArray(configValue.nodes) ? configValue.nodes : undefined,
+    config: configValue,
+  };
+  const data = isStructured
+    ? parseStructuredRunBundle(body, parseOpts)
+    : parseTeamRunLedger(body.text, parseOpts);
+  if (body.runtime && typeof body.runtime === 'object') data.runtime = body.runtime;
+  return data;
+}
+
+const nativeBridge = {
+  sessionsSvc: null,
+  agentTeamsRemote: null,
+  getSnapshot(sessionId) {
+    if (!sessionId || !this.sessionsSvc || !this.sessionsSvc.list || typeof this.sessionsSvc.list.getSnapshot !== 'function') {
+      return { available: false, team: null, subagents: [] };
+    }
+    try {
+      const snap = this.sessionsSvc.list.getSnapshot();
+      const bySession = snap && snap.projectionsBySession ? snap.projectionsBySession : {};
+      const entry = bySession[sessionId];
+      const values = entry && entry.values ? entry.values : {};
+      const team = values.agentTeam || null;
+      const catalog = values.subagentCatalog;
+      const entries = Array.isArray(catalog && catalog.entries) ? catalog.entries : [];
+      const subagents = entries.map((item) => ({
+        sessionId: item.childSessionId || item.sessionId || '',
+        parentSessionId: sessionId,
+        name: item.name || '',
+        label: item.label || item.name || '',
+        mode: item.mode || 'spawn',
+        activity: item.activity || 'inactive',
+      })).filter((item) => Boolean(item.sessionId));
+      return {
+        available: true,
+        team,
+        subagents,
+        canEnableTeam: Boolean(this.agentTeamsRemote && typeof this.agentTeamsRemote.setEnabled === 'function'),
+      };
+    } catch {
+      return { available: false, team: null, subagents: [], canEnableTeam: false };
+    }
+  },
+  subscribe(listener) {
+    if (!this.sessionsSvc || !this.sessionsSvc.list || typeof this.sessionsSvc.list.subscribe !== 'function') {
+      return () => {};
+    }
+    try {
+      return this.sessionsSvc.list.subscribe(listener) || (() => {});
+    } catch {
+      return () => {};
+    }
+  },
+  async enableTeam(sessionId) {
+    if (!this.agentTeamsRemote || typeof this.agentTeamsRemote.setEnabled !== 'function') {
+      throw new Error('当前环境不支持远程开启 Agent Teams');
+    }
+    const res = await this.agentTeamsRemote.setEnabled(sessionId, true);
+    if (res && res.ok === false) {
+      throw new Error((res.error && res.error.message) || '开启失败');
+    }
+    return true;
+  },
+};
+
+function detectHostTheme() {
   try {
-    const response = await fetch('/_rd-agent-team/config', { signal: signal || undefined });
-    if (response.ok) {
-      const payload = await response.json();
-      if (payload && payload.value) configValue = payload.value;
+    const docEl = typeof document !== 'undefined' ? document.documentElement : null;
+    if (docEl) {
+      const attr = String(docEl.getAttribute('data-theme') || docEl.getAttribute('data-color-mode') || '').toLowerCase();
+      if (attr.includes('dark')) return 'dark';
+      if (attr.includes('light')) return 'light';
+      if (docEl.classList && docEl.classList.contains('dark')) return 'dark';
+      if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+        const bg = window.getComputedStyle(document.body || docEl).backgroundColor || '';
+        const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+        if (m) {
+          const lum = (Number(m[1]) * 0.299 + Number(m[2]) * 0.587 + Number(m[3]) * 0.114);
+          return lum < 128 ? 'dark' : 'light';
+        }
+      }
+    }
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      return 'dark';
     }
   } catch {}
-  const normalizedDir = String(configValue.ledgerDir || '.dsh/rd-agent-team').trim().replace(/^\/+|\/+$/g, '') || '.dsh/rd-agent-team';
-  const listed = await workspaceFiles.list(sessionId, normalizedDir, signal || undefined);
-  if (!listed || !listed.ok) {
-    const reason = listed?.error?.message || listed?.error?.code || '未知错误';
-    throw new Error(`未找到运行账本目录 ${normalizedDir}（${reason}）`);
-  }
-  const entries = Array.isArray(listed.value?.entries) ? listed.value.entries : [];
-  const runDirs = entries
-    .filter((entry) => entry && (!entry.type || entry.type === 'directory'))
-    .map((entry) => entry.name)
-    .filter(Boolean)
-    .sort((a, b) => String(b).localeCompare(String(a)));
-  if (!runDirs.length) throw new Error(`运行账本目录 ${normalizedDir} 为空`);
-  for (const runName of runDirs) {
-    const ledgerPath = `${normalizedDir}/${runName}/team-run.md`;
-    let text = null;
-    try {
-      text = await readWorkspaceText(workspaceFiles, sessionId, ledgerPath, signal);
-    } catch (error) {
-      if (error && (error.name === 'AbortError' || signal?.aborted)) throw error;
-    }
-    if (!text) continue;
-    const data = parseTeamRunLedger(text, {
-      runId: runName,
-      ledgerPath,
-      nodes: Array.isArray(configValue.nodes) ? configValue.nodes : undefined,
-      config: configValue,
-    });
-    if (data && data.tasks.length) return data;
-  }
-  throw new Error(`在 ${normalizedDir} 中未找到包含任务表的 team-run.md`);
+  return 'light';
 }
 
+function mapNativeTaskStatus(status) {
+  if (status === 'completed') return 'done';
+  if (status === 'in_progress') return 'running';
+  return 'queued';
+}
+
+function mergeNativeProjections(baseData, nativeSnap, runtimeInfo, options = {}) {
+  const hasNative = Boolean(nativeSnap && nativeSnap.available);
+  const team = hasNative ? nativeSnap.team : null;
+  const subagents = hasNative && Array.isArray(nativeSnap.subagents) ? nativeSnap.subagents : [];
+  const nativeTasks = Array.isArray(team && team.tasks) ? team.tasks.filter((t) => t && t.status !== 'deleted') : [];
+  const base = baseData ? { ...baseData } : null;
+
+  if (!base && !nativeTasks.length && !subagents.length) return null;
+
+  const runtime = runtimeInfo || (base && base.runtime) || {};
+  const runningSubagents = subagents.filter((s) => s.activity === 'running').length;
+  const capacity = runtime && runtime.capacity
+    ? runtime.capacity
+    : (runtime && typeof runtime.maxActiveSubagents === 'number'
+      ? { running: runningSubagents, limit: runtime.maxActiveSubagents }
+      : null);
+
+  const data = base || {
+    meta: {
+      run: options.sessionId ? `live-${String(options.sessionId).slice(-6)}` : 'live',
+      mission: '原生实时任务板',
+      branch: '',
+      commit: '',
+      protocol: 'native',
+      mode: 'NATIVE-TEAM',
+      ledger: '',
+      source: '原生投影',
+      evidencePct: 0,
+      presentSections: 0,
+      totalSections: 8,
+      runStatus: nativeTasks.some((t) => t.status === 'in_progress') ? 'running' : 'done',
+    },
+    protocol: {
+      teamMode: 'NATIVE',
+      maxParallel: capacity ? capacity.limit : 8,
+      ledger: false,
+      peerReview: true,
+      replan: true,
+      verificationGate: true,
+      retryLimit: 2,
+    },
+    agents: [],
+    tasks: [],
+    gates: [],
+    handoffs: [],
+    replans: [],
+    evidence: [],
+    summaries: {},
+    events: [],
+    runs: [],
+    telemetry: null,
+  };
+
+  // Overlay live native tasks when not viewing a historical archived run
+  const overlayTasks = !options.isHistoricalRun && nativeTasks.length > 0;
+  let mergedTasks = Array.isArray(data.tasks) ? data.tasks.map((t) => ({ ...t })) : [];
+  if (overlayTasks) {
+    const baseById = new Map(mergedTasks.map((t) => [t.id, t]));
+    const total = nativeTasks.length || 1;
+    mergedTasks = nativeTasks.map((nt, idx) => {
+      const existing = baseById.get(nt.id) || {};
+      const status = existing.status === 'gate' && nt.status === 'pending' ? 'gate' : mapNativeTaskStatus(nt.status);
+      const start = typeof existing.start === 'number' ? existing.start : Math.round((idx / total) * 72);
+      const end = typeof existing.end === 'number' ? existing.end : Math.min(100, start + Math.max(18, Math.round(68 / total)));
+      const owner = nt.ownerName || existing.owner || '';
+      return {
+        ...existing,
+        id: nt.id,
+        revision: nt.revision,
+        title: existing.title || nt.subject || nt.id,
+        subject: nt.subject || existing.subject || '',
+        description: nt.description || existing.description || '',
+        owner,
+        status,
+        progress: status === 'done' ? 100 : status === 'running' ? (existing.progress && existing.progress < 100 ? existing.progress : 55) : 0,
+        start,
+        end,
+        blockedBy: Array.isArray(nt.blockedBy) ? nt.blockedBy.slice() : (existing.blockedBy || []),
+        writeScopes: Array.isArray(nt.writeScopes) ? nt.writeScopes.slice() : [],
+        writeScopeWarnings: Array.isArray(nt.writeScopeWarnings) ? nt.writeScopeWarnings.slice() : [],
+        ready: Boolean(nt.ready),
+        artifacts: Array.isArray(existing.artifacts) ? existing.artifacts : [],
+      };
+    });
+  }
+
+  // Overlay live subagent catalog onto agents
+  const mergedAgents = Array.isArray(data.agents) ? data.agents.map((a) => ({ ...a })) : [];
+  const findSubagent = (agent) => subagents.find((s) =>
+    (s.name && (s.name === agent.handle || s.name === agent.id)) ||
+    (s.label && s.label === agent.name)
+  );
+  for (const agent of mergedAgents) {
+    const match = findSubagent(agent);
+    if (match) {
+      agent.subagent = {
+        sessionId: match.sessionId,
+        parentSessionId: match.parentSessionId,
+        mode: match.mode || 'spawn',
+        activity: match.activity,
+        name: match.name,
+      };
+      if (!options.isHistoricalRun) {
+        if (match.activity === 'running') agent.status = 'running';
+        else if (agent.status === 'idle') agent.status = 'queued';
+      }
+    }
+  }
+  for (const sub of subagents) {
+    const already = mergedAgents.some((a) => a.subagent && a.subagent.sessionId === sub.sessionId);
+    if (already) continue;
+    const label = sub.name || sub.label || sub.sessionId.slice(0, 8);
+    const code = String(label).replace(/[^A-Za-z0-9\u4e00-\u9fa5]/g, '').slice(0, 2).toUpperCase() || 'AG';
+    const ownedTask = mergedTasks.find((t) => t.owner && (t.owner === sub.name || t.owner === label));
+    mergedAgents.push({
+      id: sub.name || sub.sessionId,
+      name: sub.label && sub.label !== sub.name ? sub.label : label,
+      code,
+      handle: sub.name || sub.sessionId.slice(0, 8),
+      taskId: ownedTask ? ownedTask.id : '',
+      skill: '',
+      status: sub.activity === 'running' ? 'running' : (ownedTask && ownedTask.status === 'done' ? 'done' : 'queued'),
+      load: sub.activity === 'running' ? 0.6 : (ownedTask && ownedTask.status === 'done' ? 1 : 0),
+      subagent: {
+        sessionId: sub.sessionId,
+        parentSessionId: sub.parentSessionId,
+        mode: sub.mode || 'spawn',
+        activity: sub.activity,
+        name: sub.name,
+      },
+    });
+  }
+
+  const baseSource = (data.meta && data.meta.source) || '账本';
+  const nextMeta = {
+    ...(data.meta || {}),
+    source: overlayTasks ? (base ? `${baseSource} + 原生实时` : '原生实时') : baseSource,
+  };
+  return {
+    ...data,
+    meta: nextMeta,
+    agents: mergedAgents,
+    tasks: mergedTasks,
+    theme: options.theme || detectHostTheme(),
+    embedded: Boolean(options.embedded),
+    native: {
+      available: hasNative,
+      teamEnabled: team ? Boolean(team.enabled) : null,
+      teamFailure: team && team.failure ? String(team.failure) : '',
+      canEnableTeam: Boolean(nativeSnap && nativeSnap.canEnableTeam),
+      capacity,
+      maxDepth: typeof runtime.maxDepth === 'number' ? runtime.maxDepth : null,
+      allowlist: runtime.allowlist || null,
+      liveOverlay: overlayTasks,
+      subagentCount: subagents.length,
+    },
+  };
+}
 function fetchBoardHtml() {
   if (!boardHtmlPromise) {
     boardHtmlPromise = fetch('/_rd-agent-team/board.html')
@@ -1990,6 +2720,17 @@ function fetchBoardHtml() {
   return boardHtmlPromise;
 }
 
+async function fetchRecentRuns() {
+  try {
+    const response = await fetch('/_rd-agent-team/recent-runs');
+    if (!response.ok) return null;
+    const data = await response.json();
+    return Array.isArray(data?.runs) ? data.runs : null;
+  } catch (error) {
+    return null;
+  }
+}
+
 function buildBoardSrcdoc(template, data) {
   if (!template) return '';
   const json = JSON.stringify(data || {}).replace(/</g, '\\u003c');
@@ -2000,78 +2741,339 @@ function buildBoardSrcdoc(template, data) {
   return template.slice(0, index) + injected + '\n' + template.slice(index);
 }
 
+const seenRunsBySession = new Map();
+function markRunSeen(sessionId, runId) {
+  if (!sessionId || !runId) return;
+  seenRunsBySession.set(sessionId, runId);
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(`rdat:seenRun:${sessionId}`, runId);
+  } catch {}
+}
+function getSeenRun(sessionId) {
+  if (!sessionId) return '';
+  if (seenRunsBySession.has(sessionId)) return seenRunsBySession.get(sessionId);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const val = localStorage.getItem(`rdat:seenRun:${sessionId}`) || '';
+      if (val) seenRunsBySession.set(sessionId, val);
+      return val;
+    }
+  } catch {}
+  return '';
+}
+
+function formatSyncTime() {
+  try {
+    return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  } catch {
+    return '';
+  }
+}
+
 function TeamBoardTab(props) {
   const loadBoard = props.loadBoard;
   const fetchBoardHtmlProp = props.fetchBoardHtml;
+  const sessionId = props.sessionId || '';
+  const openSubagent = props.openSubagent;
   const t = (key) => pluginCtx ? pluginCtx.locale.bind('rdAgentTeamBoard')(key) : key;
   const [template, setTemplate] = React.useState('');
   const [templateError, setTemplateError] = React.useState('');
   const [state, setState] = React.useState({ status: 'loading', data: null, serialized: '', error: '' });
+  const [recentRuns, setRecentRuns] = React.useState(null);
+  const [selectedRunId, setSelectedRunId] = React.useState('');
+  const [workspaceRuns, setWorkspaceRuns] = React.useState([]);
+  const [syncedAt, setSyncedAt] = React.useState('');
+  const [openState, setOpenState] = React.useState({ status: 'idle', message: '' });
+  const [teamActionState, setTeamActionState] = React.useState({ status: 'idle', message: '' });
+  const [nativeVersion, setNativeVersion] = React.useState(0);
   const [tick, setTick] = React.useState(0);
   const loadRef = React.useRef(loadBoard);
   loadRef.current = loadBoard;
+  const rawLedgerRef = React.useRef(null);
+  const runtimeRef = React.useRef(null);
+  const iframeRef = React.useRef(null);
+  const initialSrcDocRef = React.useRef({ template: '', doc: '' });
+  const latestDataRef = React.useRef({ data: null, error: '', syncedAt: '' });
+  latestDataRef.current = { data: state.data, error: state.error, syncedAt };
+
+  const pushUpdate = (payload) => {
+    try {
+      const win = iframeRef.current && iframeRef.current.contentWindow;
+      if (win && typeof win.postMessage === 'function') {
+        win.postMessage({ type: 'rdat:update', ...payload }, '*');
+      }
+    } catch {}
+  };
+
+  // Subscribe to native DSH session projections for instant updates
+  React.useEffect(() => {
+    const off = nativeBridge.subscribe(() => {
+      setNativeVersion((v) => v + 1);
+    });
+    return () => { try { off(); } catch {} };
+  }, [sessionId]);
+
+  const computeMerged = (ledgerData, runtimeInfo, runIdOverride) => {
+    const snap = nativeBridge.getSnapshot(sessionId);
+    const merged = mergeNativeProjections(ledgerData, snap, runtimeInfo || runtimeRef.current, {
+      sessionId,
+      isHistoricalRun: Boolean(runIdOverride),
+      theme: detectHostTheme(),
+      embedded: true,
+    });
+    return merged;
+  };
+
+  // Immediately re-merge when native projection updates
+  React.useEffect(() => {
+    if (nativeVersion === 0) return;
+    const merged = computeMerged(rawLedgerRef.current, runtimeRef.current, selectedRunId);
+    if (!merged) return;
+    const serialized = JSON.stringify(merged);
+    setSyncedAt(formatSyncTime());
+    setState((old) => {
+      if (old.status === 'ready' && old.serialized === serialized && !old.error) return old;
+      return { status: 'ready', data: merged, serialized, error: '' };
+    });
+  }, [nativeVersion, selectedRunId, sessionId]);
+
   React.useEffect(() => {
     let active = true;
     setTemplateError('');
     fetchBoardHtmlProp()
       .then((html) => { if (active) setTemplate(html); })
       .catch((error) => { if (active) setTemplateError(String(error?.message || error)); });
+    fetchRecentRuns().then((runs) => { if (active) setRecentRuns(runs); });
     return () => { active = false; };
   }, [tick]);
+
   React.useEffect(() => {
     let active = true;
+    let inFlight = false;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const signal = controller ? controller.signal : undefined;
     const load = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
-        const data = await loadRef.current(signal);
+        const ledger = await loadRef.current(signal, selectedRunId || undefined);
         if (!active) return;
-        const serialized = JSON.stringify(data || null);
+        rawLedgerRef.current = ledger;
+        if (ledger && ledger.runtime) runtimeRef.current = ledger.runtime;
+        const now = formatSyncTime();
+        setSyncedAt(now);
+        if (Array.isArray(ledger?.runs)) setWorkspaceRuns(ledger.runs);
+        if (ledger?.meta?.run && !selectedRunId) markRunSeen(sessionId, ledger.meta.run);
+        const merged = computeMerged(ledger, ledger?.runtime || runtimeRef.current, selectedRunId);
+        const serialized = JSON.stringify(merged || null);
         setState((old) => {
-          if (old.status === 'ready' && old.serialized === serialized) return old;
-          return { status: 'ready', data, serialized, error: '' };
+          if (old.status === 'ready' && old.serialized === serialized && !old.error) return old;
+          return { status: 'ready', data: merged, serialized, error: '' };
         });
       } catch (error) {
         if (!active) return;
         if (error && (error.name === 'AbortError' || signal?.aborted)) return;
         const message = String(error?.message || error || 'unknown error');
+        if (error && Array.isArray(error.runs)) setWorkspaceRuns(error.runs);
+        // Even if no ledger exists yet, show native live board if tasks or subagents exist
+        const merged = computeMerged(null, runtimeRef.current, selectedRunId);
+        if (merged) {
+          const serialized = JSON.stringify(merged);
+          setSyncedAt(formatSyncTime());
+          setState((old) => {
+            if (old.status === 'ready' && old.serialized === serialized && !old.error) return old;
+            return { status: 'ready', data: merged, serialized, error: '' };
+          });
+          return;
+        }
         setState((old) => old.status === 'ready'
           ? { ...old, error: message }
           : { status: 'error', data: null, serialized: '', error: message });
+      } finally {
+        inFlight = false;
       }
     };
     load();
-    const timer = setInterval(load, 5000);
+    const timer = setInterval(load, 8000);
     return () => {
       active = false;
       clearInterval(timer);
       if (controller) controller.abort();
     };
-  }, [tick]);
+  }, [tick, selectedRunId, sessionId]);
+
+  React.useEffect(() => {
+    if (state.status !== 'ready' || !state.data) return;
+    if (!initialSrcDocRef.current.doc) return;
+    pushUpdate({ data: state.data, syncError: state.error, syncedAt });
+  }, [state.serialized, state.error, syncedAt]);
+
+  React.useEffect(() => {
+    if (openState.status !== 'ok' && openState.status !== 'error') return undefined;
+    const timer = setTimeout(() => setOpenState({ status: 'idle', message: '' }), 2800);
+    return () => clearTimeout(timer);
+  }, [openState.status, openState.message]);
+
+  React.useEffect(() => {
+    if (teamActionState.status !== 'ok' && teamActionState.status !== 'error') return undefined;
+    const timer = setTimeout(() => setTeamActionState({ status: 'idle', message: '' }), 3000);
+    return () => clearTimeout(timer);
+  }, [teamActionState.status, teamActionState.message]);
+
   const retry = () => setTick((value) => value + 1);
-  const wrapStyle = { display: 'flex', flexDirection: 'column', width: '100%', height: '100%', minHeight: 0, background: '#f5f5f7', color: 'var(--dsw-alias-label-primary)' };
-  const stateStyle = { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10, flex: 1, padding: 24, textAlign: 'center', font: 'inherit', color: 'var(--dsw-alias-label-secondary)', background: '#f5f7fa' };
-  const buttonStyle = { padding: '6px 14px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 999, background: '#fff', color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 12, cursor: 'pointer' };
+  const handleRunChange = (event) => {
+    const nextRunId = event && event.target ? String(event.target.value || '') : '';
+    setSelectedRunId(nextRunId);
+  };
+  const handleEnableTeam = async () => {
+    setTeamActionState({ status: 'loading', message: t('enablingTeam') });
+    try {
+      await nativeBridge.enableTeam(sessionId);
+      setTeamActionState({ status: 'ok', message: t('teamEnabled') });
+      setNativeVersion((v) => v + 1);
+    } catch (error) {
+      const msg = String(error?.message || error || 'unknown error');
+      setTeamActionState({ status: 'error', message: t('enableTeamFailed').replace('{error}', msg) });
+    }
+  };
+  const handleOpenInBrowser = async () => {
+    setOpenState({ status: 'opening', message: t('openingInBrowser') });
+    try {
+      const browserData = { ...(state.data || {}), embedded: false };
+      const html = buildBoardSrcdoc(template, browserData);
+      const response = await fetch('/_rd-agent-team/open-preview', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ html, sessionId, runId: state.data?.meta?.run || selectedRunId }),
+      });
+      let payload = null;
+      try { payload = await response.json(); } catch {}
+      if (!response.ok || (payload && payload.ok === false)) {
+        throw new Error((payload && payload.error) || `HTTP ${response.status}`);
+      }
+      if (payload && payload.opened === false && payload.target) {
+        let copied = false;
+        try {
+          if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            await navigator.clipboard.writeText(payload.target);
+            copied = true;
+          }
+        } catch {}
+        setOpenState({
+          status: 'ok',
+          message: copied ? t('openBrowserCopied') : t('openBrowserManual').replace('{target}', payload.target),
+        });
+      } else {
+        setOpenState({ status: 'ok', message: t('openedInBrowser') });
+      }
+    } catch (error) {
+      const msg = String(error?.message || error || 'unknown error');
+      setOpenState({ status: 'error', message: t('openBrowserFailed').replace('{error}', msg) });
+    }
+  };
+
+  // Listen for interactive actions posted from board.html iframe
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+    const onMessage = (ev) => {
+      const frameWin = iframeRef.current && iframeRef.current.contentWindow;
+      if (!frameWin || ev.source !== frameWin) return;
+      const msg = ev && ev.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'rdat:openSubagent' && msg.childSessionId && typeof openSubagent === 'function') {
+        try { openSubagent(msg.parentSessionId || sessionId, msg.childSessionId, msg.mode || 'spawn'); } catch {}
+      } else if (msg.type === 'rdat:enableTeam') {
+        handleEnableTeam();
+      } else if (msg.type === 'rdat:refresh') {
+        retry();
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [sessionId, openSubagent]);
+
+  const snapNow = nativeBridge.getSnapshot(sessionId);
+  const capNow = state.data && state.data.native && state.data.native.capacity;
+  const teamDisabled = snapNow.available && snapNow.team && snapNow.team.enabled === false;
+  const wrapStyle = { position: 'relative', display: 'flex', flexDirection: 'column', width: '100%', height: '100%', minHeight: 0, background: 'var(--dsw-alias-bg-layer-1, #f8f9fa)', color: 'var(--dsw-alias-label-primary, #202124)' };
+  const stateStyle = { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10, flex: 1, padding: 24, textAlign: 'center', font: 'inherit', color: 'var(--dsw-alias-label-secondary, #5f6368)', background: 'var(--dsw-alias-bg-layer-1, #f8f9fa)' };
+  const buttonStyle = { padding: '4px 10px', border: '1px solid var(--dsw-alias-border-l2, #dadce0)', borderRadius: 999, background: 'var(--dsw-alias-bg-layer-2, #fff)', color: 'var(--dsw-alias-label-primary, #202124)', font: 'inherit', fontSize: 11.5, fontWeight: 500, cursor: 'pointer', whiteSpace: 'nowrap' };
+  const primaryButtonStyle = { ...buttonStyle, borderColor: '#1a73e8', background: '#1a73e8', color: '#fff' };
+
   if (templateError) {
     return h('div', { style: wrapStyle }, h('div', { style: stateStyle },
-      h('div', { style: { fontSize: 14, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' } }, t('boardLoadFailed').replace('{error}', templateError)),
+      h('div', { style: { fontSize: 14, fontWeight: 600, color: 'var(--dsw-alias-label-primary, #202124)' } }, t('boardLoadFailed').replace('{error}', templateError)),
       h('button', { type: 'button', onClick: retry, style: buttonStyle }, t('retry'))));
   }
   if (state.status === 'loading') {
     return h('div', { style: wrapStyle }, h('div', { style: stateStyle }, h('div', { style: { fontSize: 13 } }, t('loading'))));
   }
   if (state.status === 'error') {
+    const runInfo = recentRuns && recentRuns[0];
     return h('div', { style: wrapStyle }, h('div', { style: stateStyle },
-      h('div', { style: { fontSize: 14, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' } }, t('noLedger')),
-      h('div', { style: { fontSize: 12, maxWidth: 360, lineHeight: 1.6 } }, state.error || t('noLedgerHint')),
-      h('button', { type: 'button', onClick: retry, style: buttonStyle }, t('retry'))));
+      h('div', { style: { fontSize: 14, fontWeight: 600, color: 'var(--dsw-alias-label-primary, #202124)' } }, t('noLedger')),
+      h('div', { style: { fontSize: 12, maxWidth: 420, lineHeight: 1.6 } }, teamDisabled ? t('teamDisabledHint') : (state.error || t('noLedgerHint'))),
+      teamDisabled && snapNow.canEnableTeam ? h('button', { type: 'button', onClick: handleEnableTeam, disabled: teamActionState.status === 'loading', style: { ...primaryButtonStyle, marginTop: 6 } }, teamActionState.status === 'loading' ? teamActionState.message : t('enableTeam')) : null,
+      teamActionState.message && teamActionState.status !== 'idle' ? h('div', { style: { fontSize: 11, color: teamActionState.status === 'error' ? '#d93025' : '#1e8e3e' } }, teamActionState.message) : null,
+      runInfo ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 5, marginTop: 12, padding: 12, borderRadius: 12, border: '1px solid var(--dsw-alias-border-l2, #dadce0)', background: 'var(--dsw-alias-bg-layer-2, #fff)', maxWidth: 420, textAlign: 'left' } },
+        h('div', { style: { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-primary, #202124)' } }, `${t('latestRun')}：`),
+        h('div', { style: { fontSize: 11.5, lineHeight: 1.5, color: 'var(--dsw-alias-label-primary, #202124)' } }, runInfo.mission || runInfo.runId),
+        h('div', { style: { fontSize: 10.5, color: 'var(--dsw-alias-label-tertiary, #80868b)', wordBreak: 'break-all' } }, runInfo.workspace),
+        h('div', { style: { fontSize: 10.5, color: 'var(--dsw-alias-label-tertiary, #80868b)' } }, runInfo.mtime)) : null,
+      h('button', { type: 'button', onClick: retry, style: { ...buttonStyle, marginTop: 12 } }, t('retry'))));
   }
   if (!template) {
     return h('div', { style: wrapStyle }, h('div', { style: stateStyle }, h('div', { style: { fontSize: 13 } }, t('loading'))));
   }
+  if (!initialSrcDocRef.current.doc || initialSrcDocRef.current.template !== template) {
+    initialSrcDocRef.current = { template, doc: buildBoardSrcdoc(template, state.data) };
+  }
+  const openBtnLabel = openState.status === 'idle' ? t('openInBrowser') : openState.message;
+  const openBtnColor = openState.status === 'error' ? '#d93025' : openState.status === 'ok' ? '#1e8e3e' : 'var(--dsw-alias-label-primary, #202124)';
   return h('div', { style: wrapStyle },
-    state.error ? h('div', { style: { padding: '6px 10px', fontSize: 11, color: '#b25000', background: 'rgba(255,159,10,.12)', textAlign: 'center' } }, t('refreshFailed').replace('{error}', state.error)) : null,
-    h('iframe', { title: t('tabTitle'), srcDoc: buildBoardSrcdoc(template, state.data), style: { display: 'block', width: '100%', height: '100%', flex: '1 1 auto', border: '0', background: '#f5f5f7' } }));
+    h('div', { style: { flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, padding: '7px 10px', borderBottom: '1px solid var(--dsw-alias-border-l2, #dadce0)', background: 'var(--dsw-alias-bg-layer-2, #fff)' } },
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: '1 1 150px' } },
+        workspaceRuns.length > 0 ? h('select', {
+          'aria-label': t('selectRun'),
+          value: selectedRunId,
+          onChange: handleRunChange,
+          style: { maxWidth: 220, minWidth: 0, flex: '0 1 auto', padding: '4px 8px', border: '1px solid var(--dsw-alias-border-l2, #dadce0)', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-1, #f8f9fa)', color: 'var(--dsw-alias-label-primary, #202124)', font: 'inherit', fontSize: 11 },
+        },
+        h('option', { value: '' }, `${t('latestOption')} · ${workspaceRuns[0].runId}${workspaceRuns[0].rootSessionId && String(workspaceRuns[0].rootSessionId).replace(/^session-/, '') === String(sessionId).replace(/^session-/, '') ? ` [${t('currentSessionBadge')}]` : ''}`),
+        workspaceRuns.slice(1).map((run) => {
+          const isSameSession = Boolean(run.rootSessionId && String(run.rootSessionId).replace(/^session-/, '') === String(sessionId).replace(/^session-/, ''));
+          return h('option', { key: run.runId, value: run.runId }, `${run.runId}${isSameSession ? ` [${t('currentSessionBadge')}]` : ''}${run.mission ? ` · ${run.mission}` : ''}`);
+        })) : null,
+        capNow ? h('span', { style: { padding: '2px 7px', borderRadius: 999, background: 'rgba(26,115,232,.12)', color: '#1a73e8', fontSize: 10.5, fontWeight: 600, whiteSpace: 'nowrap' } }, t('capacity').replace('{running}', String(capNow.running)).replace('{limit}', String(capNow.limit))) : null,
+        syncedAt ? h('span', { style: { fontSize: 10.5, color: 'var(--dsw-alias-label-tertiary, #80868b)', whiteSpace: 'nowrap' } }, syncedAt) : null),
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flex: 'none' } },
+        h('button', {
+          type: 'button',
+          onClick: handleOpenInBrowser,
+          disabled: openState.status === 'opening',
+          title: t('openInBrowser'),
+          style: { ...buttonStyle, color: openBtnColor, opacity: openState.status === 'opening' ? 0.65 : 1 },
+        }, openBtnLabel),
+        h('button', {
+          type: 'button',
+          onClick: retry,
+          title: t('refresh'),
+          style: buttonStyle,
+        }, '↻ ' + t('refresh')))),
+    teamActionState.message && teamActionState.status !== 'idle' ? h('div', { style: { padding: '4px 10px', fontSize: 11, color: teamActionState.status === 'error' ? '#d93025' : '#1e8e3e', background: teamActionState.status === 'error' ? 'rgba(217,48,37,.08)' : 'rgba(30,142,62,.08)', textAlign: 'center' } }, teamActionState.message) : null,
+    state.error ? h('div', { style: { padding: '4px 10px', fontSize: 11, color: '#b06000', background: 'rgba(249,171,0,.14)', textAlign: 'center' } }, t('refreshFailed').replace('{error}', state.error)) : null,
+    h('iframe', {
+      ref: iframeRef,
+      title: t('tabTitle'),
+      sandbox: 'allow-scripts',
+      srcDoc: initialSrcDocRef.current.doc,
+      onLoad: () => {
+        if (latestDataRef.current.data) {
+          pushUpdate({ data: latestDataRef.current.data, syncError: latestDataRef.current.error, syncedAt: latestDataRef.current.syncedAt });
+        }
+      },
+      style: { display: 'block', width: '100%', height: '100%', flex: '1 1 auto', border: '0', background: 'var(--dsw-alias-bg-layer-1, #f8f9fa)' },
+    }));
 }
 
 function BoardTabTitle() {
@@ -2081,14 +3083,16 @@ function BoardTabTitle() {
 
 const BOARD_BUTTON_CSS = `
 .rdat-board-btn {
+  box-sizing: border-box;
   position: relative;
   isolation: isolate;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 12px 5px 10px;
+  height: 28px;
+  padding: 0 11px 0 9px;
   border-radius: 999px;
-  border: 1px solid var(--dsw-alias-border-l2);
+  border: 0.5px solid var(--dsw-alias-border-l2);
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
@@ -2123,25 +3127,25 @@ const BOARD_BUTTON_CSS = `
 .rdat-board-btn .rdat-board-dot {
   position: absolute;
   top: 3px;
-  right: 5px;
+  right: 4px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: #0071e3;
-  box-shadow: 0 0 0 2px var(--dsw-alias-bg-layer-1);
+  box-shadow: 0 0 0 1.5px var(--dsw-alias-bg-layer-1);
   z-index: 5;
 }
 
-/* 有运行内容时才亮起流水效果 */
+/* Google M3 restrained live pill */
 .rdat-board-btn.is-live {
-  border-color: rgba(0, 113, 227, 0.26);
-  background: linear-gradient(135deg, #eaf3ff 0%, #e7ecff 48%, #e4f7ff 100%);
-  color: #0a63c7;
+  border-color: rgba(26, 115, 232, 0.34);
+  background: linear-gradient(135deg, #e8f0fe 0%, #e6f4ea 52%, #fef7e0 100%);
+  color: #174ea6;
   font-weight: 600;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(10, 99, 199, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 1px 2px rgba(26, 115, 232, 0.12);
 }
 .rdat-board-btn.is-live .rdat-board-label {
-  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.7);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.65);
 }
 .rdat-board-btn.is-live::before {
   content: '';
@@ -2149,17 +3153,17 @@ const BOARD_BUTTON_CSS = `
   inset: -30% -12%;
   border-radius: inherit;
   background-image: repeating-linear-gradient(
-    100deg,
-    rgba(0, 113, 227, 0) 0px,
-    rgba(0, 138, 240, 0.62) 32px,
-    rgba(0, 198, 200, 0.55) 66px,
-    rgba(96, 96, 220, 0.50) 100px,
-    rgba(0, 113, 227, 0) 136px
+    102deg,
+    rgba(26, 115, 232, 0) 0px,
+    rgba(66, 133, 244, 0.42) 32px,
+    rgba(52, 168, 83, 0.34) 66px,
+    rgba(251, 188, 4, 0.28) 100px,
+    rgba(26, 115, 232, 0) 136px
   );
   background-size: 136px 100%;
-  animation: rdat-water-drift 4.6s linear infinite, rdat-water-swell 6.8s ease-in-out infinite;
-  filter: blur(6px);
-  opacity: 0.92;
+  animation: rdat-water-drift 5.2s linear infinite, rdat-water-swell 7.2s ease-in-out infinite;
+  filter: blur(7px);
+  opacity: 0.85;
   z-index: 1;
   pointer-events: none;
 }
@@ -2213,30 +3217,63 @@ function BoardHeaderGlyph() {
 function BoardHeaderButton(props) {
   const openBoard = props.openBoard;
   const loadBoard = props.loadBoard;
+  const sessionId = props.sessionId || '';
   const t = (key) => pluginCtx ? pluginCtx.locale.bind('rdAgentTeamBoard')(key) : key;
-  const [hasContent, setHasContent] = React.useState(false);
+  const [liveState, setLiveState] = React.useState({ active: false, unseen: false, runId: '' });
+  const hasContent = Boolean(liveState.active || liveState.unseen);
   React.useEffect(() => {
     if (typeof loadBoard !== 'function') return undefined;
     let active = true;
+    let inFlight = false;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const checkNative = () => {
+      const snap = nativeBridge.getSnapshot(sessionId);
+      if (!snap.available) return false;
+      const tasks = Array.isArray(snap.team?.tasks) ? snap.team.tasks : [];
+      const runningTask = tasks.some((task) => task && task.status === 'in_progress');
+      const runningSub = Array.isArray(snap.subagents) && snap.subagents.some((s) => s.activity === 'running');
+      if (runningTask || runningSub) {
+        if (active) setLiveState((old) => ({ ...old, active: true }));
+        return true;
+      }
+      return false;
+    };
     const check = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
+        const nativeActive = checkNative();
         const data = await loadBoard(controller ? controller.signal : undefined);
         if (!active) return;
-        setHasContent(Boolean(data && Array.isArray(data.tasks) && data.tasks.length));
+        const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
+        const isRunning = nativeActive || tasks.some((task) => task && (task.status === 'running' || task.status === 'gate'));
+        const runId = data?.meta?.run || '';
+        const seenRunId = getSeenRun(sessionId);
+        const isUnseen = Boolean(tasks.length && runId && runId !== seenRunId);
+        setLiveState({ active: isRunning, unseen: isUnseen, runId });
       } catch (error) {
-        if (active) setHasContent(false);
+        if (!active) return;
+        const nativeActive = checkNative();
+        setLiveState((old) => ({ active: nativeActive, unseen: false, runId: nativeActive ? old.runId : '' }));
+      } finally {
+        inFlight = false;
       }
     };
     check();
+    const offNative = nativeBridge.subscribe(() => { checkNative(); });
     const timer = setInterval(check, 12000);
     return () => {
       active = false;
       clearInterval(timer);
+      try { offNative(); } catch {}
       if (controller) controller.abort();
     };
-  }, [loadBoard]);
-  const title = hasContent ? t('openBoardLive') : t('openBoard');
+  }, [loadBoard, sessionId]);
+  const title = liveState.active
+    ? t('openBoardRunning')
+    : liveState.unseen
+      ? t('openBoardLive')
+      : t('openBoard');
   return h(React.Fragment, null,
     h('style', null, BOARD_BUTTON_CSS),
     h('button', {
@@ -2245,7 +3282,13 @@ function BoardHeaderButton(props) {
       title,
       'aria-label': title,
       'aria-live': hasContent ? 'polite' : undefined,
-      onClick: () => { try { openBoard(); } catch (error) {} },
+      onClick: () => {
+        if (liveState.runId) {
+          markRunSeen(sessionId, liveState.runId);
+          setLiveState((old) => ({ ...old, unseen: false }));
+        }
+        try { openBoard(); } catch (error) {}
+      },
     },
     h(BoardHeaderGlyph, null),
     h('span', { className: 'rdat-board-label' }, t('headerButton')),
@@ -2253,9 +3296,23 @@ function BoardHeaderButton(props) {
 }
 
     return {
-      inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'remote'],
+      inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight'],
       apply(ctx) {
         pluginCtx = ctx
+        if (typeof ctx.inject === 'function') {
+          try {
+            ctx.inject(['sessions'], (scope) => {
+              nativeBridge.sessionsSvc = scope.sessions || null
+              return () => { if (nativeBridge.sessionsSvc === scope.sessions) nativeBridge.sessionsSvc = null }
+            })
+          } catch {}
+          try {
+            ctx.inject(['remote', 'remote.agentTeams'], (scope) => {
+              nativeBridge.agentTeamsRemote = scope.remote?.agentTeams || null
+              return () => { if (nativeBridge.agentTeamsRemote === scope.remote?.agentTeams) nativeBridge.agentTeamsRemote = null }
+            })
+          } catch {}
+        }
         ctx.effect(() => ctx.locale.register('rdAgentTeamConfig', labels), 'rd-agent-team: config locale')
         ctx.effect(() => ctx.locale.register('rdAgentTeamBoard', boardLabels), 'rd-agent-team: board locale')
         ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
@@ -2285,8 +3342,14 @@ function BoardHeaderButton(props) {
           key: BOARD_TAB_ID,
           locale: 'rdAgentTeamBoard',
           inject: sessionId => ({
-            loadBoard: signal => loadBoardForSession(ctx, sessionId, signal),
+            sessionId,
+            loadBoard: (signal, runId) => loadBoardForSession(ctx, sessionId, signal, { runId }),
             fetchBoardHtml: () => fetchBoardHtml(),
+            openSubagent: (parentId, childId, mode) => {
+              if (!ctx.sidebarRight || typeof ctx.sidebarRight.openResource !== 'function') return
+              const q = `parent=${encodeURIComponent(String(parentId || sessionId))}&mode=${encodeURIComponent(String(mode || 'spawn'))}`
+              ctx.sidebarRight.openResource(`dsh-resource://subagentchat/session/${encodeURIComponent(String(childId))}?${q}`)
+            },
           }),
         }, TeamBoardTab))
         ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
@@ -2300,6 +3363,7 @@ function BoardHeaderButton(props) {
           order: 40,
           locale: 'rdAgentTeamBoard',
           inject: sessionId => ({
+            sessionId,
             openBoard: () => ctx.sidebarRight.openTabIn(sessionId, BOARD_TAB_KIND),
             loadBoard: signal => loadBoardForSession(ctx, sessionId, signal),
           }),
@@ -2307,6 +3371,8 @@ function BoardHeaderButton(props) {
       },
       __rdAgentTeamTest: {
         parseTeamRunLedger,
+        parseStructuredRunBundle,
+        mergeNativeProjections,
         loadBoardForSession,
         buildBoardSrcdoc,
         boardLabels,

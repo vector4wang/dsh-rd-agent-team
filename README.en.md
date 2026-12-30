@@ -2,7 +2,7 @@
 
 English | [中文](./README.md)
 
-A DeepSeek Harness (DSH) plugin that orchestrates R&D Agent Teams: requirements and architecture design, implementation, testing, release handoff, and R&D output drafting. Nodes are fully customizable, lifecycle phases are free-form, each node can use its own DSH model and reasoning effort, and a right-sidebar team board shows live progress.
+A native-first DeepSeek Harness (DSH) plugin for orchestrating R&D Agent Teams across architecture design, implementation, testing, release handoff, and R&D knowledge capture. Define any number of role nodes with free-form lifecycle stages, per-node DSH models, reasoning efforts, and optional Agent Presets—backed by `rd_team_*` structured run logs and a **Google Material 3 light/dark dual-mode Team Board**.
 
 ![Team board preview](docs/preview.png)
 
@@ -11,85 +11,36 @@ A DeepSeek Harness (DSH) plugin that orchestrates R&D Agent Teams: requirements 
 Requires **DSH `^0.3.0-rc.3`** (Node `^22.19.0 || >=24.0.0`).
 
 - **Plugin market**: open **Plugins → Discover** in DSH and search for `dsh-rd-agent-team`.
-- **Command line**: `dsh plugin --profile <profile> add dsh-rd-agent-team`, or install from GitHub source: `dsh plugin --profile <profile> add github:vector4wang/dsh-rd-agent-team`.
-- After installation, confirm **AI development team** is enabled on the Plugins page; reload or restart DSH if it is not active yet.
+- **Command line**: `dsh plugin --profile <profile> add dsh-rd-agent-team`, or install from GitHub: `dsh plugin --profile <profile> add github:vector4wang/dsh-rd-agent-team`.
 
-## Where to configure
+## Core features (v0.9.0 Native-First Hybrid Architecture)
 
-Both entries edit the same settings and apply immediately on save:
+### 1. Live native projections + `rd_team_*` structured ledger
 
-- **Settings → AI development team configuration**
-- **Plugins → Installed plugins → AI development team → Configure**
+- **Zero-lag native task & subagent sync**: progressively subscribes to DSH `agentTeam` and `subagentCatalog` projections for instant task states, `revision`, `blockedBy`, `writeScopeWarnings`, and subagent concurrency `running / limit`—eliminating fragile manual Markdown transcription by the LLM.
+- **8 `rd_team_*` structured tools (mounted dynamically in Team sessions)**:
+  - Lead-only: `rd_team_start_run` (captures `rootSessionId`, Git branch/commit, node snapshot), `rd_team_record_replan`, `rd_team_finish_run`;
+  - Teammate direct writes (serialized per-run Promise queue with authentic `agentName` and ISO timestamps): `rd_team_record_artifact`, `rd_team_record_evidence`, `rd_team_log_handoff`;
+  - Peer-review & Git scope soft gates: `rd_team_record_gate` (enforces `owner !== reviewer` unless an explicit `waiver_reason` is supplied) and `rd_team_check_scopes` (`git status/diff` compared against native `writeScopes`).
+- **Auto-rendered read-only `team-run.md` + legacy compatibility**: `.dsh/rd-agent-team/<runId>/events.jsonl` (paired with `run.json`) is the single supplementary source of truth and automatically renders `team-run.md` for human/Git review, while preserving full compatibility with legacy `team-run.md`-only runs.
+- **Graceful progressive enhancement**: all optional host and client services attach via `ctx.inject`, degrading cleanly to read-only history mode if any service is absent.
 
-## Features
+### 2. Google Material 3 dual-mode Team Board
 
-### 1. Any number of nodes, free-form lifecycle phases
+- **Compact sidebar mode** (embedded in DSH right sidebar): single status bar + M3 section tabs with live counts (Overview / Tasks / Members / Gates / Evidence / Log) and two-line compact task cards.
+- **Wide browser mode** (`Open in browser`): full Bento grid served over loopback with a 128-bit capability token (zero temporary file clutter).
+- **Interactive workflow controls**: Swimlane ↔ SVG Dependency DAG toggle, real wall-clock task timeline, one-click **Enable Agent Teams** banner, direct `↗` jump to each teammate's `subagentchat` tab, multi-run switcher, 5-state + owner + search filtering, and `postMessage` incremental updates that preserve scroll and open drawers.
 
-- Add, remove, reorder nodes manually, or let AI parsing add nodes from a natural-language description.
-- Every node needs a unique **node name** (shown in the UI and used for Leader dispatch). Its lifecycle / phase is optional free text.
-- Each node has its own enabled state, validation toggle, Skill name, source path, model and reasoning effort.
-- Node cards expand / collapse (collapsed by default); use **Expand all** / **Collapse all**, and newly added nodes expand automatically.
-- Legacy fixed 7-node configs are migrated on first save to the dynamic `nodes` list (`schemaVersion: 2`).
+### 3. Dynamic nodes, model routing, and optional Agent Presets
 
-### 2. Per-node model and reasoning effort
-
-- A node can follow the Leader default model or pick any model configured in DSH (`provider/model`) with its `reasoningEffort`.
-- The Leader still uses the current session model; members are dispatched with the node model parameters.
-- **Automatically sync selected node models to DSH subagent allowlist on save** or **Sync DSH allowlist now** merges the routes into `subagent-model-selection-settings` and enables it (effective in new sessions).
-
-### 3. Validation and local core Skill libraries
-
-- Each node card shows live status: `✅` ready, `❌` invalid, `🔎` needs catalog / project lookup, `⏸` disabled, `⚪` validation skipped, plus the resolved `SKILL.md` path.
-- When `source` is empty the plugin searches the DSH Skill Catalog and the local core Skill libraries: `~/.skills-manager/skills`, `~/.claude/skills`, `~/.dsh/skills`, `~/.agents/skills`, `~/.codex/skills` by exact name (`<library>/<skill>/SKILL.md`).
-- A parent directory in `source` (for example `~/.skills-manager/skills/`) also resolves `<dir>/<skill>/SKILL.md`.
-- The config page shows library scan statistics and offers local Skill candidates for the Skill name input.
-
-### 4. AI autofill
-
-- Choose a DSH built-in model (for example DeepSeek account) or any configured provider model; defaults to the DSH default model.
-- AI parsing updates existing nodes (Skill, source, phase) and can add new nodes; the prompt includes available local Skill names.
-- Falls back to rule-based parsing when the model is unavailable. Review the result before saving; manually disabled nodes stay disabled.
-
-### 5. Team collaboration protocol and run ledger
-
-- Prefers the native DSH `team_task_*` shared task board, `subagent` members and direct `send_message` communication. In strict mode, if native Agent Teams is not enabled the Leader pauses and asks you to enable it.
-- Keeps a run ledger at `.dsh/rd-agent-team/<runId>/team-run.md` in the current workspace (directory configurable). Only the Leader writes it; it records tasks, members, handoffs / messages, replans, gates, evidence and summaries.
-- Supports member persistence and peer review, dynamic replanning, write-scope isolation and verification gates. Settings: `requireNativeTeam`, `sharedLedger`, `ledgerDir`, `peerReview`, `dynamicReplan`, `verificationGate`, `maxParallel`.
-
-### 6. Right-sidebar team board
-
-- Adds a **Team board** tab to the right sidebar, plus entries on the new-tab guide page and in the session header.
-- Open it with the session header **Board** button or the right-sidebar **+** → **Team board**. The header button stays quiet until the current workspace ledger contains tasks, then shows a flowing animation and a blue dot.
-- Reads the newest run ledger from the current workspace through Session-authorized `remote.workspaceFiles` (workspace files only) and checks for updates every 5 seconds.
-- Shows KPIs, role swimlanes and key handoffs, team members, tasks and artifacts, artifact summary, evidence, replans, verification gates, collaboration protocol and run log. Task rows open a detail drawer; artifact chips copy their path.
-- Team members are limited to members belonging to enabled configured nodes: disabled nodes are hidden, and enabled nodes missing from the ledger member table get an **Idle** placeholder.
-
-### 7. Bundled Skill
-
-- Bundles `release-test-email` to produce a release-test email HTML draft under the project `docs/` directory.
-- Default nodes reference Skill names such as `feature-dev`, `python-fastapi-test`, `micro-innovation-article`, `micro-patent-mining` and `micro-software-copyright-mining`; replace them with any Skill you have or disable the node if it is missing on your machine.
-
-## Usage
-
-1. Configure nodes and models, save, and make sure enabled nodes show `✅` (or handle `🔎` lookups).
-2. In a session invoke the `rd-agent-team` Skill (for example `/rd-agent-team` with your request). The Leader splits tasks by node configuration, dispatches members and writes the run ledger.
-3. Click the session header **Board** button to follow the run in the right sidebar.
-
-## Data and permissions
-
-- **Reads**: `SKILL.md` files in the local core Skill libraries, the DSH Skill Catalog and model catalog, and the workspace run ledger `.dsh/rd-agent-team/<runId>/team-run.md`.
-- **Writes**: plugin settings in the current DSH profile; the DSH `subagent-model-selection-settings` allowlist when auto-sync is enabled; the run ledger is written by the Leader Agent in the workspace during a run.
-- **AI parsing**: only when you click Autofill are your instructions sent to the selected model provider; the plugin makes no other network requests on its own.
-- **Disabling the plugin** removes the `rd-agent-team` Skill, config page, team board tab and HTTP endpoints. Existing ledger files are left untouched.
+- Add, remove, reorder nodes manually or via AI natural-language autofill; scan local core Skill libraries (`~/.skills-manager/skills`, `~/.claude/skills`, `~/.dsh/skills`, `~/.agents/skills`, `~/.codex/skills`), sync custom models into `subagent-model-selection-settings`, and optionally assign per-node `agentPreset` (advisory soft gate when host `allowedAgentPresets` is unset).
 
 ## Development
 
 ```bash
-npm install
+npm ci
 npm test
 ```
-
-Tests run against a temporary HOME with fixture Skill libraries and do not touch your real skill directories.
 
 ## Publishing
 

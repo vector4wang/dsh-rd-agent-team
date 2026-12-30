@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -45,15 +46,25 @@ fixtureSkill('.claude/skills', 'claude-only-skill', '仅 Claude 库存在的夹�
 
 const {
   apply,
+  checkWorkspaceScopes,
   Config,
   CORE_SKILL_LIBRARIES,
+  createRdTeamTools,
   evaluateNodes,
   extractNodesFromValues,
   findSkillInCoreDirs,
+  isValidRunId,
   legacyNodeKeys,
+  mountRdTeamTools,
   nodeDefaults,
+  parseEventsJsonl,
   parseFrontmatter,
+  RD_TEAM_LEADER_TOOL_NAMES,
+  RD_TEAM_MEMBER_TOOL_NAMES,
   readSkill,
+  renderTeamRunMarkdown,
+  RunStore,
+  sanitizeLedgerDir,
   scanCoreSkillLibraries,
   suggestLocalSkillSource,
 } = await import('../index.js')
@@ -68,8 +79,9 @@ for (const id of legacyNodeKeys) {
 
 async function testJsonAndConfig() {
   const pkg = JSON.parse(readFileSync(join(rootDir, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '0.8.0')
+  assert.equal(pkg.version, '0.9.0')
   assert.equal(pkg.name, 'dsh-rd-agent-team')
+  assert.ok(Array.isArray(pkg.files) && pkg.files.includes('lib'))
   assert.equal(pkg.private, undefined)
   assert.equal(pkg.license, 'MIT')
   assert.equal(pkg.engines?.dsh, '^0.3.0-rc.3')
@@ -387,12 +399,15 @@ function createMockEnv(initialConfigValues = {}, initialAllowlist = { enabled: f
     },
   }
 
-  const invokeRoute = async (path, method = 'GET', bodyObj = undefined) => {
+  const invokeRoute = async (path, method = 'GET', bodyObj = undefined, extraReq = {}, peer = undefined) => {
     const route = routes.get(path)
     assert.ok(route, `Route ${path} should be registered`)
     const payload = bodyObj === undefined ? [] : [Buffer.from(JSON.stringify(bodyObj), 'utf8')]
     const request = {
       method,
+      url: extraReq.url || path,
+      headers: extraReq.headers || {},
+      socket: extraReq.socket || { remoteAddress: '127.0.0.1' },
       async *[Symbol.asyncIterator]() {
         for (const c of payload) yield c
       },
@@ -404,14 +419,16 @@ function createMockEnv(initialConfigValues = {}, initialAllowlist = { enabled: f
       writeHead(code, hdrs) { statusCode = code; headers = hdrs },
       end(chunk) { rawBody += chunk || '' },
     }
-    await route.handler(request, response)
+    await route.handler(request, response, peer)
     let data = rawBody
     try { data = JSON.parse(rawBody) } catch {}
-    return { statusCode, headers, data, rawBody }
+    return { statusCode, headers, data, rawBody, route }
   }
 
   return {
     ctx,
+    routes,
+    emitter,
     config,
     volatileFields,
     registeredSkills,
@@ -672,7 +689,7 @@ async function testClientBundle() {
         load(mod) { loadedModule = mod },
       },
     },
-    fetch: async () => ({ json: async () => ({}) }),
+    fetch: async () => ({ ok: true, json: async () => ({ ok: true, runId: 'test-run', ledgerPath: '.dsh/rd-agent-team/test-run/team-run.md', text: '# 测试运行\n## 运行元数据\n- 任务：测试' }) }),
     TextDecoder,
     TextEncoder,
     setTimeout,
@@ -882,6 +899,7 @@ async function testClientBundle() {
   assert.equal(parser.buildBoardSrcdoc('<html><script>var x=1;</script></html>', { tasks: [] }).includes('window.SCHEDULER_DATA'), true)
   sandbox.fetch = async (url) => {
     if (url === '/_rd-agent-team/config') return { ok: true, json: async () => ({ value: { ledgerDir: '.dsh/rd-agent-team', nodes: [] } }) }
+    if (url.startsWith('/_rd-agent-team/current-run')) return { ok: true, json: async () => ({ ok: true, runId: '20261215-230600-demo', ledgerPath: '.dsh/rd-agent-team/20261215-230600-demo/team-run.md', text: ledgerText }) }
     return { ok: false }
   }
   const mockWorkspaceFiles = {
@@ -918,10 +936,412 @@ async function testClientBundle() {
   assert.equal(parsed.additions[0].name, '安全审查')
   assert.equal(parsed.additions[0].skill, 'security-review')
   assert.equal(parsed.additions[0].source, '~/.skills-manager/skills/')
+
+  // Phase 2 + 3: test parseStructuredRunBundle + mergeNativeProjections + board.html M3 hygiene
+  assert.equal(typeof parser.parseStructuredRunBundle, 'function')
+  assert.equal(typeof parser.mergeNativeProjections, 'function')
+  const t0 = new Date(Date.now() - 45_000).toISOString()
+  const t1 = new Date(Date.now() - 30_000).toISOString()
+  const t2 = new Date(Date.now() - 10_000).toISOString()
+  const structuredBoard = parser.parseStructuredRunBundle({
+    runId: '20261226-225000-structured-r1',
+    structured: true,
+    eventsPath: '.dsh/rd-agent-team/20261226-225000-structured-r1/events.jsonl',
+    ledgerPath: '.dsh/rd-agent-team/20261226-225000-structured-r1/team-run.md',
+    runMeta: {
+      runId: '20261226-225000-structured-r1',
+      rootSessionId: 'session-abc',
+      mission: '结构化混合编排测试',
+      branch: 'main',
+      commit: 'deadbeef',
+      mode: 'native-team',
+      status: 'completed',
+      startedAt: t0,
+      finishedAt: t2,
+      nodeSnapshot: [
+        { id: 'architecture', name: '架构设计', skill: 'feature-dev', agentPreset: 'readonly-reviewer', enabled: true },
+        { id: 'testing', name: '测试验证', skill: 'python-fastapi-test', enabled: true },
+      ],
+      finalTasksSnapshot: [
+        { id: 'task-1', revision: 3, subject: '架构设计', description: '评审核心模块', status: 'completed', ownerName: 'architecture', blockedBy: [], writeScopes: [] },
+        { id: 'task-2', revision: 4, subject: '测试验证', description: '运行测试套件', status: 'completed', ownerName: 'testing', blockedBy: ['task-1'], writeScopes: ['test'] },
+      ],
+    },
+    events: [
+      { v: 1, id: 'evt-00001', ts: t0, type: 'run_started', actor: 'lead', payload: { mission: '结构化混合编排测试' } },
+      { v: 1, id: 'evt-00002', ts: t0, type: 'task_state', actor: 'architecture', taskId: 'task-1', payload: { status: 'in_progress', revision: 2, subject: '架构设计', owner: 'architecture' } },
+      { v: 1, id: 'evt-00003', ts: t1, type: 'artifact', actor: 'architecture', taskId: 'task-1', payload: { name: '架构结论', path: 'docs/arch.md', status: 'done', summary: '无阻塞风险' } },
+      { v: 1, id: 'evt-00004', ts: t1, type: 'task_state', actor: 'architecture', taskId: 'task-1', payload: { status: 'completed', revision: 3, subject: '架构设计', owner: 'architecture' } },
+      { v: 1, id: 'evt-00005', ts: t1, type: 'handoff', actor: 'architecture', taskId: 'task-2', payload: { to: ['testing'], summary: '请复核架构结论' } },
+      { v: 1, id: 'evt-00006', ts: t2, type: 'evidence', actor: 'testing', taskId: 'task-2', payload: { command: 'npm test', exitCode: 0, result: 'pass', summary: 'ALL_PASSED' } },
+      { v: 1, id: 'evt-00007', ts: t2, type: 'gate', actor: 'testing', taskId: 'task-1', payload: { gateId: 'G1-arch', owner: 'architecture', result: 'pass', summary: '独立复核通过' } },
+      { v: 1, id: 'evt-00008', ts: t2, type: 'scope_check', actor: 'lead', payload: { clean: false, changedFiles: ['src/leak.js'], declaredScopes: ['test'], outOfScopeFiles: ['src/leak.js'], summary: '1 个越界文件' } },
+      { v: 1, id: 'evt-00009', ts: t2, type: 'run_finished', actor: 'lead', payload: { status: 'completed', summary: '交付完成' } },
+    ],
+  }, { config: { requireNativeTeam: true, maxParallel: 4 } })
+
+  assert.equal(structuredBoard.meta.structured, true)
+  assert.equal(structuredBoard.meta.hasRealTimestamps, true)
+  assert.ok(structuredBoard.meta.elapsedText.includes('s'))
+  assert.equal(structuredBoard.tasks.length, 2)
+  assert.equal(structuredBoard.tasks[0].artifacts[0].path, 'docs/arch.md')
+  assert.ok(structuredBoard.tasks[0].durationText)
+  assert.equal(structuredBoard.agents.find(a => a.id === 'architecture').agentPreset, 'readonly-reviewer')
+  assert.equal(structuredBoard.gates.length, 2) // G1-arch + 写入范围 Git 核验
+  assert.deepEqual(structuredBoard.scopeCheck.outOfScopeFiles, ['src/leak.js'])
+
+  const mergedLive = parser.mergeNativeProjections(structuredBoard, {
+    available: true,
+    canEnableTeam: true,
+    team: {
+      enabled: true,
+      tasks: [
+        { id: 'task-1', revision: 5, subject: '架构设计', description: '实时投影覆盖', status: 'in_progress', ownerName: 'architecture', blockedBy: [], writeScopes: ['docs'], writeScopeWarnings: ['docs overlap'], ready: true },
+      ],
+    },
+    subagents: [
+      { sessionId: 'child-arch-1', parentSessionId: 'session-abc', name: 'architecture', label: '架构设计', mode: 'spawn', activity: 'running' },
+    ],
+  }, { capacity: { running: 1, limit: 8 }, maxDepth: 1 }, { sessionId: 'session-abc', embedded: true })
+
+  assert.equal(mergedLive.meta.source, '结构化日志 + 原生实时')
+  assert.equal(mergedLive.tasks[0].revision, 5)
+  assert.deepEqual(mergedLive.tasks[0].writeScopeWarnings, ['docs overlap'])
+  assert.equal(mergedLive.agents.find(a => a.id === 'architecture').subagent.sessionId, 'child-arch-1')
+  assert.equal(mergedLive.native.capacity.running, 1)
+
+  const boardHtml = readFileSync(join(rootDir, 'board.html'), 'utf8')
+  assert.equal(boardHtml.includes('livePool'), false)
+  assert.ok(boardHtml.includes('html[data-theme="dark"]'))
+  assert.ok(boardHtml.includes('dag-view'))
+  assert.ok(boardHtml.includes('rdat:openSubagent'))
+  assert.ok(boardHtml.includes('真实时间轴'))
+  assert.ok(boardHtml.includes('Git 实际改动超出约定 writeScopes'))
+  const inlineScript = boardHtml.match(/<script>([\s\S]*?)<\/script>/)
+  assert.ok(inlineScript && inlineScript[1])
+  new vm.Script(inlineScript[1])
+}
+
+async function testStructuredRunStoreAndTools() {
+  assert.equal(sanitizeLedgerDir('../../../etc/passwd'), '.dsh/rd-agent-team')
+  assert.equal(sanitizeLedgerDir('/abs/escape'), 'abs/escape')
+  assert.equal(sanitizeLedgerDir('~/.ssh'), '.dsh/rd-agent-team')
+  assert.equal(isValidRunId('20261226-225000-demo_r1'), true)
+  assert.equal(isValidRunId('../../etc/passwd'), false)
+  assert.equal(isValidRunId('.hidden'), false)
+
+  const wsDir = mkdtempSync(join(tmpdir(), 'rdat-ws-'))
+  try {
+    // Initialize a real git repository to test git context & rd_team_check_scopes
+    execFileSync('git', ['init'], { cwd: wsDir, stdio: 'ignore' })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: wsDir, stdio: 'ignore' })
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: wsDir, stdio: 'ignore' })
+    mkdirSync(join(wsDir, 'src'), { recursive: true })
+    mkdirSync(join(wsDir, 'docs'), { recursive: true })
+    writeFileSync(join(wsDir, 'src/allowed.js'), 'export const x = 1\n', 'utf8')
+    writeFileSync(join(wsDir, 'docs/readme.md'), '# hello\n', 'utf8')
+    execFileSync('git', ['add', '.'], { cwd: wsDir, stdio: 'ignore' })
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: wsDir, stdio: 'ignore' })
+
+    const store = new RunStore({ snapshotDebounceMs: 0 })
+    const liveTasks = [
+      { id: 'task-1', revision: 2, subject: '核心实现', description: '修改 src', status: 'in_progress', ownerId: 'child-impl', ownerName: 'implementation', blockedBy: [], writeScopes: ['src'], ready: true, writeScopeWarnings: [] },
+      { id: 'task-2', revision: 1, subject: '测试验证', description: '独立复核', status: 'pending', ownerId: 'child-test', ownerName: 'testing', blockedBy: ['task-1'], writeScopes: [], ready: false, writeScopeWarnings: [] },
+    ]
+
+    const leadAgent = { id: 'session-root-1', session: { id: 'session-root-1', header: { cwd: wsDir } } }
+    const implAgent = { id: 'child-impl', session: { id: 'child-impl', header: { cwd: wsDir } } }
+    const testAgent = { id: 'child-test', session: { id: 'child-test', header: { cwd: wsDir } } }
+
+    const mockSubagents = {
+      rootOf: () => leadAgent,
+      namesOf: (caller) => {
+        if (caller === leadAgent) return { self: 'lead' }
+        if (caller === implAgent) return { self: 'implementation', parent: 'lead' }
+        if (caller === testAgent) return { self: 'testing', parent: 'lead' }
+        return { self: 'unknown' }
+      },
+    }
+    const mockAgentTeams = {
+      isEnabled: () => true,
+      listTasks: () => liveTasks,
+    }
+    const toolDefs = createRdTeamTools({
+      runStore: store,
+      getConfigValues: () => ({
+        ledgerDir: '.dsh/rd-agent-team',
+        peerReview: true,
+        nodes: [
+          { id: 'implementation', name: '开发实现', skill: 'feature-dev', enabled: true, agentPreset: 'coder' },
+          { id: 'testing', name: '测试验证', skill: 'python-fastapi-test', enabled: true, agentPreset: 'readonly' },
+        ],
+      }),
+      resolveWorkspaceForSession: () => wsDir,
+      getAgentTeams: () => mockAgentTeams,
+      getSubagents: () => mockSubagents,
+    })
+    const byName = Object.fromEntries(toolDefs.map(d => [d.name, d]))
+    assert.deepEqual(Object.keys(byName), [...RD_TEAM_LEADER_TOOL_NAMES])
+
+    // Non-root member must be blocked from Lead-only rd_team_start_run
+    await assert.rejects(
+      () => byName.rd_team_start_run.execute({ mission: '非法成员启动' }, { agent: implAgent }),
+      /Team Lead/,
+    )
+
+    // Lead starts run (captures git branch + short commit)
+    const startRes = await byName.rd_team_start_run.execute(
+      { mission: '并发写入与门禁校验', slug: 'concurrency-r1', scope: 'src/' },
+      { agent: leadAgent },
+    )
+    assert.equal(startRes.ok, true)
+    assert.ok(startRes.runId.endsWith('-concurrency-r1'))
+    assert.ok(startRes.commit.length >= 4)
+
+    // 12 concurrent parallel writes across teammates: zero lost lines, monotonic event ids
+    const concurrentJobs = []
+    for (let i = 1; i <= 4; i++) {
+      concurrentJobs.push(byName.rd_team_record_artifact.execute({
+        task_id: 'task-1',
+        name: `产物-${i}`,
+        path: `src/out-${i}.js`,
+        kind: 'code',
+        summary: `并发产物 ${i}`,
+      }, { agent: implAgent }))
+      concurrentJobs.push(byName.rd_team_record_evidence.execute({
+        task_id: 'task-1',
+        command: `node check-${i}.js`,
+        result: 'pass',
+        exit_code: 0,
+        summary: `检查 ${i} 通过`,
+      }, { agent: testAgent }))
+      concurrentJobs.push(byName.rd_team_log_handoff.execute({
+        to: 'testing',
+        task_id: 'task-1',
+        summary: `交接批次 ${i}`,
+      }, { agent: implAgent }))
+    }
+    const results = await Promise.all(concurrentJobs)
+    assert.equal(results.length, 12)
+    assert.equal(new Set(results.map(r => r.eventId)).size, 12)
+
+    // Peer-review gate enforcement: task-1 owner ("implementation") CANNOT self-approve gate without waiver_reason
+    await assert.rejects(
+      () => byName.rd_team_record_gate.execute({
+        gate_id: 'G1-self',
+        task_id: 'task-1',
+        result: 'pass',
+        summary: '试图自审通过',
+      }, { agent: implAgent }),
+      /peer review violation/,
+    )
+
+    // Self-approval WITH explicit waiver_reason is permitted when documented
+    const waivedGate = await byName.rd_team_record_gate.execute({
+      gate_id: 'G1-waived',
+      task_id: 'task-1',
+      result: 'conditional',
+      summary: '用户授权单节点豁免',
+      waiver_reason: '当前配置仅启用单开发节点',
+    }, { agent: implAgent })
+    assert.equal(waivedGate.ok, true)
+
+    // Independent reviewer ("testing" !== "implementation") passes normally without waiver
+    const peerGate = await byName.rd_team_record_gate.execute({
+      gate_id: 'G2-peer',
+      task_id: 'task-1',
+      result: 'pass',
+      summary: '独立测试复核通过',
+    }, { agent: testAgent })
+    assert.equal(peerGate.ok, true)
+    assert.equal(peerGate.reviewer, 'testing')
+
+    // Modify one allowed file (src/allowed.js) and one out-of-scope file (docs/readme.md)
+    writeFileSync(join(wsDir, 'src/allowed.js'), 'export const x = 2\n', 'utf8')
+    writeFileSync(join(wsDir, 'docs/readme.md'), '# modified out of scope\n', 'utf8')
+    const scopeRes = await byName.rd_team_check_scopes.execute({ task_id: 'task-1' }, { agent: leadAgent })
+    assert.equal(scopeRes.ok, true)
+    assert.equal(scopeRes.gitAvailable, true)
+    assert.equal(scopeRes.clean, false)
+    assert.ok(scopeRes.changedFiles.includes('src/allowed.js'))
+    assert.ok(scopeRes.changedFiles.includes('docs/readme.md'))
+    assert.deepEqual(scopeRes.outOfScopeFiles, ['docs/readme.md'])
+
+    // Replan & finish run
+    await byName.rd_team_record_replan.execute({
+      trigger: '发现 docs/readme.md 越界修改',
+      changes: '回退越界文档修改或补充文档任务',
+      reason: '保持写入范围隔离',
+      user_confirmed: false,
+      affected_task_ids: ['task-1'],
+    }, { agent: leadAgent })
+
+    const finRes = await byName.rd_team_finish_run.execute({
+      status: 'completed',
+      summary: '完成全部并发写入与范围核验测试',
+      unverified_items: ['生产压测未执行'],
+      risks: ['docs/readme.md 存在工作区改动'],
+    }, { agent: leadAgent })
+    assert.equal(finRes.ok, true)
+
+    const bundle = await store.readRunBundle(wsDir, '.dsh/rd-agent-team', startRes.runId)
+    assert.equal(bundle.structured, true)
+    // 1 start + 12 concurrent + 2 gates + 1 scope_check + 1 replan + 1 finish = 18 events
+    assert.equal(bundle.events.length, 18)
+    assert.equal(bundle.runMeta.status, 'completed')
+    assert.ok(bundle.text.includes('自动生成只读快照'))
+    assert.ok(bundle.text.includes('G2-peer'))
+    assert.ok(bundle.text.includes('docs/readme.md'))
+    assert.ok(bundle.text.includes('生产压测未执行'))
+
+    // Verify dynamic AgentToolRegistry mounting (8 tools for Lead, 5 for member, 0 when Team disabled)
+    const scopeEmitter = new EventEmitter()
+    let teamOn = true
+    let includedRegistry = null
+    const promptSections = []
+    const unmount = mountRdTeamTools({
+      agentTeams: { isEnabled: () => teamOn, listTasks: () => liveTasks },
+      subagents: mockSubagents,
+      agents: {
+        list: () => [leadAgent, implAgent],
+        get: (id) => (id === 'session-root-1' ? leadAgent : id === 'child-impl' ? implAgent : undefined),
+      },
+      tools: { include(reg) { includedRegistry = reg; return () => {} } },
+      systemPrompt: { section(sec) { promptSections.push(sec); return () => {} } },
+      on(ev, fn) { scopeEmitter.on(ev, fn); return () => scopeEmitter.off(ev, fn) },
+    }, {
+      runStore: store,
+      getConfigValues: () => ({ sharedLedger: true, ledgerDir: '.dsh/rd-agent-team' }),
+      resolveWorkspaceForSession: () => wsDir,
+    })
+    assert.ok(includedRegistry)
+    assert.equal(includedRegistry.getAll(leadAgent).length, RD_TEAM_LEADER_TOOL_NAMES.length)
+    assert.equal(includedRegistry.getAll(implAgent).length, RD_TEAM_MEMBER_TOOL_NAMES.length)
+    assert.ok(promptSections[0].text({ agent: leadAgent }).includes('rd_team_start_run'))
+    assert.ok(promptSections[0].text({ agent: implAgent }).includes('rd_team_record_artifact'))
+
+    teamOn = false
+    scopeEmitter.emit('session/event', { id: 'session-root-1' }, { type: 'team/mode', enabled: false })
+    assert.equal(includedRegistry.getAll(leadAgent).length, 0)
+    assert.equal(includedRegistry.getAll(implAgent).length, 0)
+    unmount()
+    store.dispose()
+  } finally {
+    try { rmSync(wsDir, { recursive: true, force: true }) } catch {}
+  }
+}
+
+async function testHostRoutesSecurityAndPresets() {
+  const wsDir = mkdtempSync(join(tmpdir(), 'rdat-host-ws-'))
+  try {
+    // Write both a legacy run (R1) and a structured session-bound run (R2)
+    const legacyDir = join(wsDir, '.dsh/rd-agent-team/20261220-100000-legacy')
+    mkdirSync(legacyDir, { recursive: true })
+    writeFileSync(join(legacyDir, 'team-run.md'), [
+      '# Team Run Ledger — 历史旧版账本',
+      '## 任务表',
+      '| 任务 ID | 节点名称 | owner | 状态 |',
+      '| --- | --- | --- | --- |',
+      '| task-1 | 架构设计 | architecture | completed |',
+    ].join('\n'), 'utf8')
+
+    const store = new RunStore({ snapshotDebounceMs: 0 })
+    const started = await store.startRun({
+      workspacePath: wsDir,
+      rootSessionId: 'session-live-42',
+      mission: '当前会话结构化运行',
+      slug: 'live-r2',
+    })
+    store.dispose()
+
+    const env = createMockEnv({
+      schemaVersion: 2,
+      nodes: [
+        { id: 'architecture', name: '架构设计', enabled: true, validate: true, skill: 'feature-dev', source: '', phase: 'arch', provider: '', model: '', reasoningEffort: '', agentPreset: 'readonly-arch' },
+      ],
+    })
+    env.ctx.inject = (deps, fn) => {
+      if (deps.includes('workspaceRegistry')) {
+        return fn({ workspaceRegistry: { list: () => [{ path: wsDir, sessionIds: ['session-live-42'] }] } })
+      }
+      return () => {}
+    }
+    apply(env.ctx, env.config)
+
+    // Soft-gate agentPreset: node remains ok ('✅') even when host allowedAgentPresets is unset
+    const cfgRes = await env.invokeRoute('/_rd-agent-team/config', 'GET')
+    assert.equal(cfgRes.statusCode, 200)
+    assert.equal(cfgRes.data.statuses.architecture.badge, '✅')
+    assert.equal(cfgRes.data.statuses.architecture.agentPreset, 'readonly-arch')
+    assert.equal(cfgRes.data.statuses.architecture.presetAllowed, false)
+
+    // /current-run selects session-bound structured run first, while also listing legacy run
+    const curRes = await env.invokeRoute(
+      '/_rd-agent-team/current-run',
+      'GET',
+      undefined,
+      { url: '/_rd-agent-team/current-run?sessionId=session-live-42' },
+    )
+    assert.equal(curRes.statusCode, 200)
+    assert.equal(curRes.data.ok, true)
+    assert.equal(curRes.data.runId, started.runId)
+    assert.equal(curRes.data.structured, true)
+    assert.equal(curRes.data.runs.length, 2)
+
+    // Can switch back to legacy R1 run seamlessly
+    const legRes = await env.invokeRoute(
+      '/_rd-agent-team/current-run',
+      'GET',
+      undefined,
+      { url: '/_rd-agent-team/current-run?sessionId=session-live-42&runId=20261220-100000-legacy' },
+    )
+    assert.equal(legRes.data.ok, true)
+    assert.equal(legRes.data.structured, false)
+    assert.ok(legRes.data.text.includes('历史旧版账本'))
+
+    // Path traversal runId is rejected cleanly
+    const travRes = await env.invokeRoute(
+      '/_rd-agent-team/current-run',
+      'GET',
+      undefined,
+      { url: '/_rd-agent-team/current-run?sessionId=session-live-42&runId=../../etc/passwd' },
+    )
+    assert.equal(travRes.data.ok, false)
+
+    // Auth hardening checks:
+    const configRoute = env.routes.get('/_rd-agent-team/config')
+    assert.equal(typeof configRoute.auth, 'function')
+    // Cross-origin request denied in fallback mode
+    assert.equal(configRoute.auth({
+      headers: { host: '127.0.0.1:5000', origin: 'https://evil.example' },
+      socket: { remoteAddress: '127.0.0.1' },
+    }), 'deny')
+    // Same-origin / dsh-app://app allowed in fallback mode
+    assert.equal(configRoute.auth({
+      headers: { host: '127.0.0.1:5000', origin: 'dsh-app://app' },
+      socket: { remoteAddress: '127.0.0.1' },
+    }), 'anonymous')
+    // When host webserver/authorize hook exists, requires DSH authentication
+    env.ctx.events = { _hooks: { 'webserver/authorize': [() => {}] } }
+    assert.equal(configRoute.auth({ headers: {} }), 'required')
+    // Non-owner peer receives 403
+    const nonOwnerRes = await env.invokeRoute('/_rd-agent-team/config', 'GET', undefined, {}, { principal: { kind: 'guest' } })
+    assert.equal(nonOwnerRes.statusCode, 403)
+
+    // /preview requires matching capability token (404 without token)
+    const noTokenPreview = await env.invokeRoute('/_rd-agent-team/preview', 'GET', undefined, { url: '/_rd-agent-team/preview?id=test' })
+    assert.equal(noTokenPreview.statusCode, 404)
+
+    env.cleanup()
+  } finally {
+    try { rmSync(wsDir, { recursive: true, force: true }) } catch {}
+  }
 }
 
 await testJsonAndConfig()
 testFrontmatterAndReadSkill()
 await testHostPlugin()
 await testClientBundle()
+await testStructuredRunStoreAndTools()
+await testHostRoutesSecurityAndPresets()
 console.log('ALL_RD_AGENT_TEAM_CHECKS_PASSED')
